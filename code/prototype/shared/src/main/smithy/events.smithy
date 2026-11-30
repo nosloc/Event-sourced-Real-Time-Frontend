@@ -13,6 +13,22 @@ structure Cursor {
     position: Long
 }
 
+// A cursor as text, for a request: `Cursors.encode` writes it, `Cursors.decode`
+// reads it. Text on the wire, so a store whose cursor is not a pair keeps the
+// same API
+string CursorText
+
+// The read models a value is computed from have not applied every event up to
+// the request's `after` cursor yet: nothing was computed, ask again later
+@error("server")
+@httpError(503)
+structure NotYetCovered {}
+
+// An `after` that `Cursors.decode` cannot read
+@error("client")
+@httpError(400)
+structure InvalidCursor {}
+
 // One event as the API gives it out, in a history page or on the live
 // stream: its metadata, and the event itself as JSON
 structure EventMessage {

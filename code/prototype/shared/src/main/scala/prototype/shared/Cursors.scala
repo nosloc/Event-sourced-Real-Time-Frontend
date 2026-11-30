@@ -15,3 +15,19 @@ object Cursors:
     */
   given ordering: Ordering[Cursor] =
     Ordering.by(cursor => (cursor.commitGroup, cursor.position))
+
+  /** A cursor as text, `commitGroup.position`: how a request carries it (the
+    * API's `CursorText`). Read back with `decode`.
+    */
+  def encode(cursor: Cursor): String =
+    s"${cursor.commitGroup}.${cursor.position}"
+
+  /** The cursor `encode` wrote, or None when the text is not one. */
+  def decode(text: String): Option[Cursor] =
+    text.split('.') match
+      case Array(commitGroup, position) =>
+        for
+          group <- commitGroup.toLongOption
+          pos <- position.toLongOption
+        yield Cursor(commitGroup = group, position = pos)
+      case _ => None

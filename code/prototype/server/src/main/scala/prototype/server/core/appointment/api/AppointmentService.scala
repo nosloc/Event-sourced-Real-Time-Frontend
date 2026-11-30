@@ -107,10 +107,11 @@ class AppointmentServiceImpl(
   // through them, since it cannot apply an update to an appointment it lacks
   private val readModel = ReadModel(
     AppointmentProjectionName,
-    projected ++ Set(
+    eventTypes = projected ++ Set(
       EventTypeName.fromString(EventType.nameOf[TherapistAddedToAppointment]),
       EventTypeName.fromString(EventType.nameOf[PatientAddedToAppointment])
-    )
+    ),
+    handled = projected
   )
 
   private def waitingFor[C, S](

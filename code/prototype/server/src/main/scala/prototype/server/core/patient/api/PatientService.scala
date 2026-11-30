@@ -28,8 +28,10 @@ class PatientServiceImpl(
 
   private val logger = Slf4jLogger.getLogger[IO]
 
+  // A load sends exactly what the projection applies
   private val readModel =
-    ReadModel(PatientProjectionName, PatientProjection(patients).filter)
+    val handled = PatientProjection(patients).filter
+    ReadModel(PatientProjectionName, eventTypes = handled, handled = handled)
 
   // The id is generated here, like the company's. Names are not logged: they
   // identify a person.

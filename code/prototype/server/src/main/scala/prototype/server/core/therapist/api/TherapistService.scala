@@ -27,8 +27,10 @@ class TherapistServiceImpl(
 
   private val logger = Slf4jLogger.getLogger[IO]
 
+  // A load sends exactly what the projection applies
   private val readModel =
-    ReadModel(TherapistProjectionName, TherapistProjection(therapists).filter)
+    val handled = TherapistProjection(therapists).filter
+    ReadModel(TherapistProjectionName, eventTypes = handled, handled = handled)
 
   // The role is stored as its name: a name nobody can read back means the
   // stored data is corrupted, not that the caller did something wrong

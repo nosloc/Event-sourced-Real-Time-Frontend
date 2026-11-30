@@ -17,10 +17,22 @@ import persistent4s.{
   ReadCursor
 }
 
-/** A read model's name and the event types a load sends after its checkpoint:
-  * every type the browser decodes for it, at least those it handles.
+/** A read model, as the loads and the freshness checks see it.
+  *
+  * @param name
+  *   the projection's name, under which P4S saves its checkpoint
+  * @param eventTypes
+  *   the event types a load sends after its checkpoint: every type the browser
+  *   decodes for it, at least those it handles
+  * @param handled
+  *   the event types its projection applies (the projection's `filter`). Its
+  *   checkpoint only stops on these, so only these say whether it is up to date
   */
-final case class ReadModel(name: String, eventTypes: Set[EventTypeName])
+final case class ReadModel(
+    name: String,
+    eventTypes: Set[EventTypeName],
+    handled: Set[EventTypeName]
+)
 
 /** The result of a load: a snapshot, the read model's checkpoint, and the
   * catch-up events.

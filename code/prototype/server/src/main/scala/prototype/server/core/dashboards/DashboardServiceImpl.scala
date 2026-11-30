@@ -19,7 +19,8 @@ object DashboardServiceImpl:
     IO.pure(new DashboardServiceImpl {
 
       override def getBillingDashboard(
-          companyId: CompanyId
+          companyId: CompanyId,
+          after: Option[CursorText]
       ): IO[GetBillingDashboardOutput] =
         for
           (_, therapistsCursor) <- getCompanyTherapists(companyId)
@@ -36,7 +37,8 @@ object DashboardServiceImpl:
         )
 
       override def getDirectoryDashboard(
-          companyId: CompanyId
+          companyId: CompanyId,
+          after: Option[CursorText]
       ): IO[GetDirectoryDashboardOutput] =
         for
           (therapists, therapistsCursor) <- getCompanyTherapists(companyId)
@@ -56,7 +58,8 @@ object DashboardServiceImpl:
       override def getActivityDashboard(
           companyId: CompanyId,
           unit: PeriodUnit,
-          date: LocalDate
+          date: LocalDate,
+          after: Option[CursorText]
       ): IO[GetActivityDashboardOutput] =
         for
           (therapists, therapistsCursor) <- getCompanyTherapists(companyId)

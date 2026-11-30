@@ -28,7 +28,11 @@ class NewestLoadSpec extends AsyncFlatSpec with AsyncIOSpec with Matchers:
   private val codec = PrototypeEventCodec.eventCodec
 
   private val companies =
-    ReadModel("companies", Set(EventTypeName.of[CompanyCreated]))
+    ReadModel(
+      "companies",
+      eventTypes = Set(EventTypeName.of[CompanyCreated]),
+      handled = Set(EventTypeName.of[CompanyCreated])
+    )
 
   private def company(name: String): CompanyCreated =
     CompanyCreated(UUID.randomUUID(), name, "Example Street", "1", "Exampleville", "VD")

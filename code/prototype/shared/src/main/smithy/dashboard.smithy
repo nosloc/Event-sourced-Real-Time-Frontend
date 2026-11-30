@@ -29,6 +29,8 @@ operation GetDirectoryDashboard {
     output: GetDirectoryDashboardOutput
     errors: [
         CompanyNotFound
+        NotYetCovered
+        InvalidCursor
     ]
 }
 
@@ -39,6 +41,8 @@ operation GetActivityDashboard {
     output: GetActivityDashboardOutput
     errors: [
         CompanyNotFound
+        NotYetCovered
+        InvalidCursor
     ]
 }
 
@@ -49,6 +53,8 @@ operation GetBillingDashboard {
     output: GetBillingDashboardOutput
     errors: [
         CompanyNotFound
+        NotYetCovered
+        InvalidCursor
     ]
 }
 
@@ -77,14 +83,19 @@ structure GetDirectoryDashboardInput {
     @httpLabel
     @required
     companyId: CompanyId
+
+    // Answer only once every event up to this cursor is in the figures;
+    // otherwise `NotYetCovered`. Absent: answer at once
+    @httpQuery("after")
+    after: CursorText
 }
 
 structure GetDirectoryDashboardOutput {
     @required
     dashboard: DirectoryFigures
 
-    // Up to date with the events up to this cursor: the oldest of the reads
-    // the dashboard was computed from
+    // Every event up to this cursor is in the figures: the request's `after`,
+    // or the oldest of the reads the dashboard was computed from if higher
     @required
     cursor: Cursor
 }
@@ -138,14 +149,19 @@ structure GetActivityDashboardInput {
     @httpQuery("date")
     @required
     date: LocalDate
+
+    // Answer only once every event up to this cursor is in the figures;
+    // otherwise `NotYetCovered`. Absent: answer at once
+    @httpQuery("after")
+    after: CursorText
 }
 
 structure GetActivityDashboardOutput {
     @required
     dashboard: ActivityFigures
 
-    // Up to date with the events up to this cursor: the oldest of the reads
-    // the dashboard was computed from
+    // Every event up to this cursor is in the figures: the request's `after`,
+    // or the oldest of the reads the dashboard was computed from if higher
     @required
     cursor: Cursor
 }
@@ -194,14 +210,19 @@ structure GetBillingDashboardInput {
     @httpLabel
     @required
     companyId: CompanyId
+
+    // Answer only once every event up to this cursor is in the figures;
+    // otherwise `NotYetCovered`. Absent: answer at once
+    @httpQuery("after")
+    after: CursorText
 }
 
 structure GetBillingDashboardOutput {
     @required
     dashboard: BillingFigures
 
-    // Up to date with the events up to this cursor: the oldest of the reads
-    // the dashboard was computed from
+    // Every event up to this cursor is in the figures: the request's `after`,
+    // or the oldest of the reads the dashboard was computed from if higher
     @required
     cursor: Cursor
 }

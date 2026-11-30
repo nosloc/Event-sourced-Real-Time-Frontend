@@ -27,8 +27,10 @@ class CompanyServiceImpl(
 
   private val logger = Slf4jLogger.getLogger[IO]
 
+  // A load sends exactly what the projection applies
   private val readModel =
-    ReadModel(CompanyProjectionName, CompanyProjection(companies).filter)
+    val handled = CompanyProjection(companies).filter
+    ReadModel(CompanyProjectionName, eventTypes = handled, handled = handled)
 
   override def createCompany(
       name: String,
