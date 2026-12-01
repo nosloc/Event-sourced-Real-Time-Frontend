@@ -94,8 +94,7 @@ structure GetDirectoryDashboardOutput {
     @required
     dashboard: DirectoryFigures
 
-    // Every event up to this cursor is in the figures: the request's `after`,
-    // or the oldest of the reads the dashboard was computed from if higher
+    // A safe cursor: every read model has applied every event up to it
     @required
     cursor: Cursor
 }
@@ -160,8 +159,7 @@ structure GetActivityDashboardOutput {
     @required
     dashboard: ActivityFigures
 
-    // Every event up to this cursor is in the figures: the request's `after`,
-    // or the oldest of the reads the dashboard was computed from if higher
+    // A safe cursor: every read model has applied every event up to it
     @required
     cursor: Cursor
 }
@@ -221,8 +219,7 @@ structure GetBillingDashboardOutput {
     @required
     dashboard: BillingFigures
 
-    // Every event up to this cursor is in the figures: the request's `after`,
-    // or the oldest of the reads the dashboard was computed from if higher
+    // A safe cursor: every read model has applied every event up to it
     @required
     cursor: Cursor
 }

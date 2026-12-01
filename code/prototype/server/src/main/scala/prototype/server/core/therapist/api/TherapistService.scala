@@ -27,8 +27,9 @@ class TherapistServiceImpl(
 
   private val logger = Slf4jLogger.getLogger[IO]
 
-  // A load sends exactly what the projection applies
-  private val readModel =
+  // A load sends exactly what the projection applies. Public: the dashboards
+  // check that it covers their `after`
+  val readModel: ReadModel =
     val handled = TherapistProjection(therapists).filter
     ReadModel(TherapistProjectionName, eventTypes = handled, handled = handled)
 

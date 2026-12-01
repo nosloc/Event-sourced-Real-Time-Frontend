@@ -8,6 +8,7 @@ import prototype.server.core.appointment.InMemoryAppointmentService
 import prototype.server.core.company.InMemoryCompanyService
 import prototype.server.core.dashboards.DashboardFixtures.{date, patient, timestamp}
 import prototype.server.core.therapist.InMemoryTherapistService
+import prototype.server.sync.Coverage
 
 import org.scalatest.flatspec.AsyncFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -37,7 +38,12 @@ class DashboardServiceSpec
       companies <- InMemoryCompanyService()
       therapists <- InMemoryTherapistService(companies)
       appointments <- InMemoryAppointmentService(therapists)
-      dashboards <- DashboardServiceImpl(companies, therapists, appointments)
+      dashboards <- DashboardServiceImpl(
+        companies,
+        therapists,
+        appointments,
+        _ => IO.pure(Coverage.Verdict.Covered)
+      )
     yield World(companies, therapists, appointments, dashboards)
 
   private def addCompany(w: World, name: String): IO[CompanyId] =
@@ -89,7 +95,12 @@ class DashboardServiceSpec
       companies <- InMemoryCompanyService()
       therapists <- InMemoryTherapistService(companies, therapistsCursor)
       appointments <- InMemoryAppointmentService(therapists, appointmentsCursor)
-      dashboards <- DashboardServiceImpl(companies, therapists, appointments)
+      dashboards <- DashboardServiceImpl(
+        companies,
+        therapists,
+        appointments,
+        _ => IO.pure(Coverage.Verdict.Covered)
+      )
       company <- companies.createCompany("Mine", address).map(_.companyId)
       directory <- dashboards.getDirectoryDashboard(company)
       activity <- dashboards.getActivityDashboard(

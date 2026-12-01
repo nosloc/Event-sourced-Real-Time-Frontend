@@ -105,7 +105,8 @@ class AppointmentServiceImpl(
   // A load sends every type the browser decodes: the projection's, and the two
   // "added to" events it skips. A list gains an appointment someone joins only
   // through them, since it cannot apply an update to an appointment it lacks
-  private val readModel = ReadModel(
+  // Public: the dashboards check that it covers their `after`
+  val readModel: ReadModel = ReadModel(
     AppointmentProjectionName,
     eventTypes = projected ++ Set(
       EventTypeName.fromString(EventType.nameOf[TherapistAddedToAppointment]),

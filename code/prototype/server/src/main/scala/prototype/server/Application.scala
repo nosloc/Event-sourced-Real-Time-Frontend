@@ -44,7 +44,7 @@ import prototype.server.faults.{
   FaultInjectionServiceImpl,
   SlowSnapshots
 }
-import prototype.server.sync.NewestLoad
+import prototype.server.sync.{Coverage, NewestLoad}
 import prototype.shared.Greeting
 import prototype.shared.events.PrototypeEvent
 
@@ -182,10 +182,17 @@ object App extends IOApp.Simple:
         )
         registered.run(EventFeedProjection(publishedEvents))
       }
+      // A dashboard asked with `after` is computed only once the store has
+      // delivered up to it and both read models cover it; before, it answers
+      // `NotYetCovered`
+      coverage = Coverage(events.eventStore, database.checkpoint)
       dashboardServiceImpl <- DashboardServiceImpl(
         companyService,
         therapistServiceImpl,
-        appointmentServiceImpl
+        appointmentServiceImpl,
+        coverage.check(
+          List(therapistServiceImpl.readModel, appointmentServiceImpl.readModel)
+        )
       ).toResource
       // Only the dev account is created at boot; the demo data is generated on
       // request
