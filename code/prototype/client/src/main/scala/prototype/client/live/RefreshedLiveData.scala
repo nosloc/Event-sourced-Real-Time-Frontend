@@ -1,8 +1,9 @@
 package prototype.client.live
 
 import cats.effect.IO
+import cats.effect.std.Random
 
-import prototype.api.{Cursor, EventMessage}
+import prototype.api.{Cursor, EventMessage, NotYetCovered}
 import prototype.client.Api
 import prototype.client.live.LiveFeed.FeedMessage
 import prototype.client.live.RefreshModel.{Input, Outcome}
@@ -33,7 +34,8 @@ import com.raquo.laminar.api.L.*
   * @param key
   *   the signal of the key
   * @param load
-  *   how to get the refreshed value, and the corresponding global position
+  *   how to get the refreshed value and its cursor, covering the given cursor
+  *   if any
   * @param triggerRefresh
   *   tell if an event message trigger a refresh or not
   * @param invalidatePrevious
@@ -47,7 +49,7 @@ final class RefreshedLiveData[K, A](
     feed: LiveFeed,
     name: String,
     key: Signal[K],
-    load: K => IO[(A, Cursor)],
+    load: (K, Option[Cursor]) => IO[(A, Cursor)],
     triggerRefresh: EventMessage => Boolean,
     invalidatePrevious: (K, K) => Boolean = (_: K, _: K) => true,
     same: Same[A] = Same.equal[A]
@@ -108,21 +110,40 @@ final class RefreshedLiveData[K, A](
         result
       )
 
-  // Runs each load the model asks for and sends its answer back.
+  // Runs each load the model asks for and sends its answer back: the key,
+  // the cursor it asks the server to cover, and the retry it is (0 asks at
+  // once). A new load drops the one in flight or waiting for its delay: its
+  // answer is ignored (the request itself still runs).
   // It never emits: it is only there so that the loads
   // run while the state is read, without `keepLoaded`
   private val runLoads: Signal[Unit] =
     stepResult.changes
       .collect {
-        case (_, Some(Outcome.InitialLoad(k, _)))               => k
-        case (_, Some(Outcome.Load(k, _, _)))                   => k
-        case (_, Some(Outcome.AnswerAndLaunchPending(_, load))) => load.key
-        case (_, Some(Outcome.ErrorAndLaunchPending(_, load)))  => load.key
+        case (_, Some(Outcome.InitialLoad(k, after, _))) => (k, after, 0)
+        case (_, Some(Outcome.Load(k, cursor, _)))       => (k, Some(cursor), 0)
+        case (_, Some(Outcome.Retry(k, after, attempt, _, _))) =>
+          (k, Some(after), attempt)
+        case (_, Some(Outcome.AnswerAndLaunchPending(_, load))) =>
+          (load.key, Some(load.cursor), 0)
+        case (_, Some(Outcome.ErrorAndLaunchPending(_, load))) =>
+          (load.key, Some(load.cursor), 0)
       }
-      .flatMapSwitch(k => Api.stream(load(k)).map(k -> _))
+      .flatMapSwitch((k, after, attempt) =>
+        val delayed =
+          // Not for security: only spreads the retries of different tabs
+          Random
+            .scalaUtilRandom[IO]
+            .flatMap(_.nextDouble)
+            .flatMap(jitter =>
+              IO.sleep(RefreshModel.retryDelay(attempt, jitter))
+            ) *> load(k, after)
+        Api.stream(delayed).map(k -> _)
+      )
       .tapEach {
         case (k, Right((value, cursor))) =>
           loadResults.emit(Input.Loaded(k, value, cursor))
+        case (k, Left(NotYetCovered())) =>
+          loadResults.emit(Input.NotYet(k))
         case (k, Left(error)) =>
           loadResults.emit(Input.Failed(k, error))
       }
@@ -154,7 +175,7 @@ final class RefreshedLiveData[K, A](
           state.value
         )
       ),
-      k => load(k).map((value, _) => value),
+      k => load(k, None).map((value, _) => value),
       same
     )
 
@@ -167,6 +188,7 @@ final class RefreshedLiveData[K, A](
       case Outcome.Load(_, cursor, _)                 => Some(cursor.position)
       case Outcome.Batched(cursor, _)                 => Some(cursor.position)
       case Outcome.AnswerAndLaunchPending(_, load)    => Some(load.cursor.position)
+      case Outcome.Retry(_, after, _, _, _)           => Some(after.position)
       case Outcome.ErrorAndLaunchPending(_, load)     => Some(load.cursor.position)
-      case Outcome.InitialLoad(_, _)                  => None
+      case Outcome.InitialLoad(_, _, _)               => None
       case Outcome.Answer(_, _, _) | Outcome.Error(_) => None

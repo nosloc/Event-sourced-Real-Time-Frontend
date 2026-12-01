@@ -183,7 +183,7 @@ object TraceStep:
       case Kind.NotConsidered(source)   => s"Not considered for $source"
       case Kind.Reload(source, outcome) =>
         outcome match
-          case Outcome.InitialLoad(key, loadNumber) =>
+          case Outcome.InitialLoad(key, _, loadNumber) =>
             s"Launched initial load $loadNumber of $source for $key"
           case Outcome.Load(_, _, loadNumber) =>
             s"Launched load $loadNumber of $source"
@@ -194,6 +194,9 @@ object TraceStep:
           case Outcome.AnswerAndLaunchPending(answer, load) =>
             s"Received server data for load ${answer.loadNumber} of $source, " +
               s"launched pending load ${load.loadNumber}"
+          case Outcome.Retry(_, _, attempt, notCovered, loadNumber) =>
+            s"Load $notCovered of $source not covered yet, " +
+              s"asked again as load $loadNumber (retry $attempt)"
           case Outcome.Error(loadNumber) =>
             s"Load $loadNumber of $source failed"
           case Outcome.ErrorAndLaunchPending(error, load) =>

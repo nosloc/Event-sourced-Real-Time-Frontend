@@ -44,6 +44,8 @@ object ErrorMessages:
       case InvalidInput(message)    => message
       case DemoDataBeingGenerated() =>
         "Demo data is already being generated. Please wait."
+      case NotYetCovered() =>
+        "The figures are behind the latest changes. They update at the next one."
 
       case _ =>
         // The user gets a short text; the developer gets the whole error (what

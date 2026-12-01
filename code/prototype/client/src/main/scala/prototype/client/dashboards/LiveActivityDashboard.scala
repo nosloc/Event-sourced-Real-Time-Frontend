@@ -5,6 +5,7 @@ import java.util.UUID
 import prototype.api.*
 import prototype.client.Api
 import prototype.client.live.{LiveData, LiveFeed, RefreshedLiveData, TraceStep}
+import prototype.shared.Cursors
 import prototype.shared.dashboards.{ActivityDashboard, ActivityDashboardEvents}
 
 import com.raquo.laminar.api.L.*
@@ -42,12 +43,13 @@ object LiveActivityDashboard:
     ](
       feed = feed,
       key = keyS,
-      load = key =>
+      load = (key, after) =>
         Api.dashboards
           .getActivityDashboard(
             companyId = CompanyId(key.companyId),
             unit = key.periodUnit,
-            date = key.periodDay
+            date = key.periodDay,
+            after = after.map(cursor => CursorText(Cursors.encode(cursor)))
           )
           .map(response =>
             ((key.periodUnit, response.dashboard), response.cursor)

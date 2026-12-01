@@ -6,6 +6,7 @@ import java.util.UUID
 import prototype.api.*
 import prototype.client.Api
 import prototype.client.live.{LiveData, LiveFeed, RefreshedLiveData, TraceStep}
+import prototype.shared.Cursors
 import prototype.shared.dashboards.{
   DirectoryDashboard,
   DirectoryDashboardEvents
@@ -31,9 +32,12 @@ object LiveDirectoryDashboard:
     new RefreshedLiveData[UUID, DirectoryFigures](
       feed = feed,
       key = companyIdS,
-      load = companyId =>
+      load = (companyId, after) =>
         Api.dashboards
-          .getDirectoryDashboard(CompanyId(companyId))
+          .getDirectoryDashboard(
+            CompanyId(companyId),
+            after.map(cursor => CursorText(Cursors.encode(cursor)))
+          )
           .map(response => (response.dashboard, response.cursor)),
       triggerRefresh = message =>
         DirectoryDashboardEvents.types.contains(message.eventType),

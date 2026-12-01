@@ -181,6 +181,7 @@ final case class RefreshStepper[+A](
       case Outcome.AnswerAndLaunchPending(answer, _) => Some(answer.loadNumber)
       case Outcome.Error(loadNumber)                 => Some(loadNumber)
       case Outcome.ErrorAndLaunchPending(error, _)   => Some(error.loadNumber)
+      case Outcome.Retry(_, _, _, notCovered, _)     => Some(notCovered)
       case _                                         => None
 
   // The load cards once `step` is shown: a launch opens its load's card, an
@@ -211,7 +212,7 @@ final case class RefreshStepper[+A](
     step.kind match
       case Kind.Reload(_, outcome) =>
         outcome match
-          case Outcome.InitialLoad(key, loadNumber) =>
+          case Outcome.InitialLoad(key, _, loadNumber) =>
             launched(loadCards, key, loadNumber)
           case Outcome.Load(key, _, loadNumber) =>
             launched(loadCards, key, loadNumber)
@@ -230,6 +231,12 @@ final case class RefreshStepper[+A](
               ended(loadCards, error.loadNumber, failed = true),
               load.key,
               load.loadNumber
+            )
+          case Outcome.Retry(key, _, _, notCovered, loadNumber) =>
+            launched(
+              ended(loadCards, notCovered, failed = true),
+              key,
+              loadNumber
             )
           case Outcome.Batched(_, _) => loadCards
       case _ => loadCards
@@ -284,7 +291,7 @@ final case class RefreshStepper[+A](
         cleaned.moved(position, EventPlace.NotConsidered)
       case Kind.Reload(_, outcome) =>
         outcome match
-          case Outcome.InitialLoad(_, loadNumber) =>
+          case Outcome.InitialLoad(_, _, loadNumber) =>
             cleaned.launchedFromScratch(loadNumber)
           case Outcome.Load(_, cursor, loadNumber) =>
             cleaned.launched(cursor.position, loadNumber)
@@ -292,12 +299,22 @@ final case class RefreshStepper[+A](
             cleaned.batched(cursor.position, servedBy)
           // The one cast: safe because `concerns` only lets in this source's
           // reloads
+          // No load follows an answer alone: the events batched for the next
+          // one, if any, are already in this answer
           case Outcome.Answer(_, loadNumber, value) =>
-            cleaned.answered(loadNumber, value.asInstanceOf[A])
+            cleaned
+              .answered(loadNumber, value.asInstanceOf[A])
+              .covered(loadNumber + 1, loadNumber)
           case Outcome.AnswerAndLaunchPending(answer, load) =>
             cleaned
               .answered(answer.loadNumber, answer.value.asInstanceOf[A])
               .launched(load.cursor.position, load.loadNumber)
+          // The load not covered yet is shown as failed, its retry as a new
+          // load for the same event
+          case Outcome.Retry(_, after, _, notCovered, loadNumber) =>
+            cleaned
+              .failed(notCovered)
+              .launched(after.position, loadNumber)
           case Outcome.Error(loadNumber) =>
             cleaned.failed(loadNumber)
           case Outcome.ErrorAndLaunchPending(error, load) =>
@@ -371,6 +388,21 @@ object RefreshStepper:
 
     def failed(loadNumber: Int): Pipeline[A] =
       withLoadPlace(loadNumber, LoadPlace.Failed)
+
+    // The events batched for load `pending`, never launched, are in the answer
+    // of load `loadNumber`: they join it, and `pending` goes. Nothing when no
+    // event was batched
+    def covered(pending: Int, loadNumber: Int): Pipeline[A] =
+      val batched = loads.get(pending).fold(Set.empty[Long])(_.events)
+      val withoutPending = loads - pending
+      copy(loads =
+        withoutPending.get(loadNumber).fold(withoutPending)(load =>
+          withoutPending.updated(
+            loadNumber,
+            load.copy(events = load.events ++ batched)
+          )
+        )
+      )
 
     // A value loaded from scratch (first open, key change, reconnect): the
     // loads in flight are dropped, the events not yet in a load too, and load

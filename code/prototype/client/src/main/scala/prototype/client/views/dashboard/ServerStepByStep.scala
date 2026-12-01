@@ -327,7 +327,7 @@ object ServerStepByStep:
             (Set(Node.NotConsidered), Set(Move.ToIgnored))
           case TraceStep.Kind.Reload(_, outcome) =>
             outcome match
-              case Outcome.InitialLoad(_, _) =>
+              case Outcome.InitialLoad(_, _, _) =>
                 (
                   Set(Node.OnServer, Node.Dropped),
                   Set(Move.FromBrowser, Move.ToDropped)
@@ -342,6 +342,11 @@ object ServerStepByStep:
                 (
                   Set(Node.Answered, Node.OnServer),
                   Set(Move.ToAnswered, Move.ToServer)
+                )
+              case Outcome.Retry(_, _, _, _, _) =>
+                (
+                  Set(Node.Failed, Node.OnServer),
+                  Set(Move.ToFailed, Move.ToServer)
                 )
               case Outcome.Error(_) =>
                 (Set(Node.Failed), Set(Move.ToFailed))

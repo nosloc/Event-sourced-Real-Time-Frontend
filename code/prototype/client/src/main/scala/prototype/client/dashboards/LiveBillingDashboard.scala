@@ -6,6 +6,7 @@ import java.util.UUID
 import prototype.api.*
 import prototype.client.Api
 import prototype.client.live.{LiveData, LiveFeed, RefreshedLiveData, TraceStep}
+import prototype.shared.Cursors
 import prototype.shared.dashboards.{BillingDashboard, BillingDashboardEvents}
 
 import com.raquo.laminar.api.L.*
@@ -28,9 +29,12 @@ object LiveBillingDashboard:
     new RefreshedLiveData[UUID, BillingFigures](
       feed = feed,
       key = companyIdS,
-      load = companyId =>
+      load = (companyId, after) =>
         Api.dashboards
-          .getBillingDashboard(CompanyId(companyId))
+          .getBillingDashboard(
+            CompanyId(companyId),
+            after.map(cursor => CursorText(Cursors.encode(cursor)))
+          )
           .map(response => (response.dashboard, response.cursor)),
       triggerRefresh = message =>
         BillingDashboardEvents.types.contains(message.eventType),
