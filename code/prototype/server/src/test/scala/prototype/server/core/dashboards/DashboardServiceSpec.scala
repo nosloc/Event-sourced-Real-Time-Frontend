@@ -2,13 +2,14 @@ package prototype.server.core.dashboards
 
 import cats.effect.*
 import cats.effect.testing.scalatest.AsyncIOSpec
+import cats.syntax.all.*
 
 import prototype.api.*
 import prototype.server.core.appointment.InMemoryAppointmentService
 import prototype.server.core.company.InMemoryCompanyService
 import prototype.server.core.dashboards.DashboardFixtures.{date, patient, timestamp}
 import prototype.server.core.therapist.InMemoryTherapistService
-import prototype.server.sync.Coverage
+import prototype.server.sync.{Coverage, ReadModel}
 
 import org.scalatest.flatspec.AsyncFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -113,6 +114,100 @@ class DashboardServiceSpec
       directory.cursor shouldBe appointmentsCursor
       activity.cursor shouldBe appointmentsCursor
       billing.cursor shouldBe appointmentsCursor
+  }
+
+  // For the cases that must not check the coverage: no `after`, or one that
+  // cannot be read
+  private val neverChecked: Cursor => IO[Coverage.Verdict] =
+    _ => IO.raiseError(AssertionError("The coverage must not be checked"))
+
+  private val unknown =
+    CompanyId(java.util.UUID.fromString("00000000-0000-4000-8000-000000000000"))
+
+  // Dashboards on empty services, with this coverage and these read cursors
+  private def gated(
+      coverage: Cursor => IO[Coverage.Verdict],
+      therapistsCursor: Cursor = Cursor(0L, 1L),
+      appointmentsCursor: Cursor = Cursor(0L, 1L)
+  ): IO[(CompanyService[IO], DashboardServiceImpl)] =
+    for
+      companies <- InMemoryCompanyService()
+      therapists <- InMemoryTherapistService(companies, therapistsCursor)
+      appointments <- InMemoryAppointmentService(therapists, appointmentsCursor)
+      dashboards <- DashboardServiceImpl(companies, therapists, appointments, coverage)
+    yield (companies, dashboards)
+
+  // The three dashboards of `company`, asked with `after`
+  private def allThree(
+      dashboards: DashboardServiceImpl,
+      company: CompanyId,
+      after: Option[CursorText]
+  ): IO[List[Either[Throwable, Cursor]]] =
+    List(
+      dashboards.getDirectoryDashboard(company, after).map(_.cursor),
+      dashboards
+        .getActivityDashboard(company, PeriodUnit.WEEK, date("2026-10-12"), after)
+        .map(_.cursor),
+      dashboards.getBillingDashboard(company, after).map(_.cursor)
+    ).traverse(_.attempt)
+
+  "The gate" should "answer NotYetCovered before reading anything while the store has not delivered up to after" in {
+    // An unknown company: a read would fail with CompanyNotFound instead
+    for
+      (_, dashboards) <- gated(_ => IO.pure(Coverage.Verdict.NotDelivered))
+      results <- allThree(dashboards, unknown, Some(CursorText("0.9")))
+    yield results shouldBe List.fill(3)(Left(NotYetCovered()))
+  }
+
+  it should "answer NotYetCovered before reading anything while a read model is behind" in {
+    val behind = ReadModel("appointments", Set.empty, Set.empty)
+    for
+      (_, dashboards) <- gated(_ => IO.pure(Coverage.Verdict.Behind(List(behind))))
+      results <- allThree(dashboards, unknown, Some(CursorText("0.9")))
+    yield results shouldBe List.fill(3)(Left(NotYetCovered()))
+  }
+
+  it should "answer InvalidCursor for an after it cannot read, without checking the coverage" in {
+    for
+      (_, dashboards) <- gated(neverChecked)
+      results <- allThree(dashboards, unknown, Some(CursorText("abc")))
+    yield results shouldBe List.fill(3)(Left(InvalidCursor()))
+  }
+
+  it should "not check the coverage without after" in {
+    for
+      (companies, dashboards) <- gated(neverChecked)
+      company <- companies.createCompany("Mine", address).map(_.companyId)
+      results <- allThree(dashboards, company, None)
+    yield results shouldBe List.fill(3)(Right(Cursor(0L, 1L)))
+  }
+
+  it should "check the coverage of the after it read, and answer it when it is above the oldest read" in {
+    for
+      asked <- Ref.of[IO, List[Cursor]](Nil)
+      (companies, dashboards) <- gated(
+        cursor => asked.update(_ :+ cursor).as(Coverage.Verdict.Covered),
+        therapistsCursor = Cursor(0L, 5L),
+        appointmentsCursor = Cursor(0L, 9L)
+      )
+      company <- companies.createCompany("Mine", address).map(_.companyId)
+      results <- allThree(dashboards, company, Some(CursorText("0.7")))
+      checked <- asked.get
+    yield
+      checked shouldBe List.fill(3)(Cursor(0L, 7L))
+      results shouldBe List.fill(3)(Right(Cursor(0L, 7L)))
+  }
+
+  it should "answer the oldest read when it is above the covered after" in {
+    for
+      (companies, dashboards) <- gated(
+        _ => IO.pure(Coverage.Verdict.Covered),
+        therapistsCursor = Cursor(0L, 5L),
+        appointmentsCursor = Cursor(0L, 9L)
+      )
+      company <- companies.createCompany("Mine", address).map(_.companyId)
+      results <- allThree(dashboards, company, Some(CursorText("0.3")))
+    yield results shouldBe List.fill(3)(Right(Cursor(0L, 5L)))
   }
 
   "The directory" should "count only the therapists and appointments of the company" in {
