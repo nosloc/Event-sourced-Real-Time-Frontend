@@ -64,12 +64,23 @@ class RefreshModelSpec extends AnyFlatSpec with Matchers:
     state.phase shouldBe Phase.Idle
   }
 
-  "A reconnect" should "load from scratch with the value's cursor as after, whatever is running" in {
-    val (state, outs) =
-      run(shown, Input.EventArrived(at(11)), Input.Opened("k"))
-    outs.last shouldBe Outcome.InitialLoad("k", Some(at(10)), 3)
+  "A reconnect" should "load from scratch with the value's cursor as after when idle" in {
+    val (state, outs) = run(shown, Input.Opened("k"))
+    outs.last shouldBe Outcome.InitialLoad("k", Some(at(10)), 2)
     state.phase shouldBe Phase.InFlight(Some(at(10)), 0, None)
     state.value shouldBe Some("v10")
+  }
+
+  it should "still ask for the events the running load waited for" in {
+    val (state, outs) = run(
+      shown,
+      Input.EventArrived(at(11)),
+      Input.NotYet("k"),
+      Input.EventArrived(at(12)),
+      Input.Opened("k")
+    )
+    outs.last shouldBe Outcome.InitialLoad("k", Some(at(12)), 4)
+    state.phase shouldBe Phase.InFlight(Some(at(12)), 0, None)
   }
 
   "A 'not yet'" should "ask again for the same event" in {
@@ -111,16 +122,30 @@ class RefreshModelSpec extends AnyFlatSpec with Matchers:
     state.loading shouldBe false
   }
 
-  it should "start a load for the events noted meanwhile once it gives up" in {
+  it should "stop retrying at the cap, even with events noted, so that a stopped read model is not polled forever" in {
     val (state, outs) = run(
       shown,
       (Seq(Input.EventArrived(at(11)), Input.EventArrived(at(12))) ++
         notYet(MaxRetries + 1))*
     )
+    outs.last shouldBe a[Outcome.Error[?, ?]]
+    state.phase shouldBe Phase.Idle
+    state.givenUpOn shouldBe Some(at(11))
+    state.error shouldBe Some(NotYetCovered())
+    state.value shouldBe Some("v10")
+  }
+
+  it should "ask again for the event it gave up on at the next event, not for the newest" in {
+    val (state, outs) = run(
+      shown,
+      (Input.EventArrived(at(11)) +: notYet(MaxRetries + 1) :+
+        Input.EventArrived(at(13)))*
+    )
     outs.last match
-      case Outcome.ErrorAndLaunchPending(_, load) => load.cursor shouldBe at(12)
-      case other                                  => fail(s"Not a pending load: $other")
-    state.phase shouldBe Phase.InFlight(Some(at(12)), 0, None)
+      case Outcome.Load(_, after, _) => after shouldBe at(11)
+      case other                     => fail(s"Not a load: $other")
+    state.phase shouldBe Phase.InFlight(Some(at(11)), 0, Some(at(13)))
+    state.givenUpOn shouldBe None
     state.error shouldBe Some(NotYetCovered())
   }
 
@@ -177,7 +202,7 @@ class RefreshModelSpec extends AnyFlatSpec with Matchers:
     state.phase shouldBe Phase.Idle
   }
 
-  "A key change" should "start over during a retry, and ignore the old key's answers" in {
+  "A key change" should "start over during a retry, still asking for its event, and ignore the old key's answers" in {
     val (state, outs) = run(
       shown,
       Input.EventArrived(at(11)),
@@ -185,9 +210,9 @@ class RefreshModelSpec extends AnyFlatSpec with Matchers:
       Input.KeyChanged("j"),
       Input.NotYet("k")
     )
-    outs.last shouldBe Outcome.InitialLoad("j", Some(at(10)), 4)
+    outs.last shouldBe Outcome.InitialLoad("j", Some(at(11)), 4)
     state.key shouldBe Some("j")
-    state.phase shouldBe Phase.InFlight(Some(at(10)), 0, None)
+    state.phase shouldBe Phase.InFlight(Some(at(11)), 0, None)
   }
 
   it should "ask the server to cover the value kept, so that the new key's answer is shown (a period change)" in {

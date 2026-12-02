@@ -110,6 +110,9 @@ object RefreshModel:
     *   the cursor of the currently displayed value
     * @param phase
     *   which phase the model is in
+    * @param givenUpOn
+    *   the event a load stopped asking for at `MaxRetries`: the next event asks
+    *   for it again rather than for itself, which the read model reaches later
     */
   final case class State[K, A](
       key: Option[K],
@@ -118,7 +121,8 @@ object RefreshModel:
       error: Option[Throwable],
       cursor: Cursor,
       phase: Phase,
-      loadNumber: Int
+      loadNumber: Int,
+      givenUpOn: Option[Cursor]
   )
 
   def initial[K, A]: State[K, A] =
@@ -129,8 +133,20 @@ object RefreshModel:
       error = None,
       cursor = Cursors.Start,
       phase = Phase.Idle,
-      loadNumber = 0
+      loadNumber = 0,
+      givenUpOn = None
     )
+
+  // What the model waits for: the running load's `after` and the events noted
+  // meanwhile, or the event a load gave up on
+  private def waitedFor(state: State[?, ?]): Option[Cursor] =
+    state.phase match
+      case Phase.Idle                         => state.givenUpOn
+      case Phase.InFlight(after, _, pending) => newest(after, pending)
+
+  // The newest of two cursors, if any
+  private def newest(a: Option[Cursor], b: Option[Cursor]): Option[Cursor] =
+    (a ++ b).maxOption(using Cursors.ordering)
 
   /** How the model evolves based on the current state and the input
     *
@@ -158,15 +174,20 @@ object RefreshModel:
         step(invalidatePrevious)(state, KeyChanged(key))
 
       // The reconnect case: events may have been missed while the stream was
-      // closed, so a reload from scratch at once, whatever is running
+      // closed, so a reload from scratch at once, whatever is running. It asks
+      // for the value's cursor and the events the running load waited for
       case Opened(key) =>
-        val after = Option.when(state.value.nonEmpty)(state.cursor)
+        val after = newest(
+          Option.when(state.value.nonEmpty)(state.cursor),
+          waitedFor(state)
+        )
         (
           state.copy(
             loading = true,
             error = None,
             phase = Phase.InFlight(after, 0, None),
-            loadNumber = newLoadNumber
+            loadNumber = newLoadNumber,
+            givenUpOn = None
           ),
           Some(Outcome.InitialLoad(key, after, newLoadNumber))
         )
@@ -175,8 +196,20 @@ object RefreshModel:
       case EventArrived(cursor) =>
         state.phase match
           case Phase.Idle =>
-            state.key match
-              case Some(k) =>
+            (state.key, state.givenUpOn) match
+              // After a load gave up: ask again for its event, this one noted.
+              // The error stays until the answer
+              case (Some(k), Some(after)) =>
+                (
+                  state.copy(
+                    loading = true,
+                    phase = Phase.InFlight(Some(after), 0, Some(cursor)),
+                    loadNumber = newLoadNumber,
+                    givenUpOn = None
+                  ),
+                  Some(Outcome.Load(k, after, newLoadNumber))
+                )
+              case (Some(k), None) =>
                 (
                   state.copy(
                     loading = true,
@@ -186,7 +219,7 @@ object RefreshModel:
                   ),
                   Some(Outcome.Load(k, cursor, newLoadNumber))
                 )
-              case None => (state, None)
+              case (None, _) => (state, None)
           case inFlight @ Phase.InFlight(_, _, pendingOpt) =>
             val newPending = pendingOpt match
               case Some(p) => Cursors.ordering.max(p, cursor)
@@ -264,10 +297,23 @@ object RefreshModel:
                 )
               )
             )
-          // The cap reached, or a load that asked for nothing: handled as a
-          // failed load whose error is `NotYetCovered`, by the `Failed` case
-          // below (the error shown, the figures kept, the pending load if any)
-          case Phase.InFlight(_, _, _) =>
+          // The cap reached: the error shown, the figures kept, and no retry
+          // until the next event, which asks again for this one (asking for
+          // the newest would chase the head; retrying on its own would never
+          // end if the read model stopped)
+          case Phase.InFlight(Some(after), _, _) =>
+            (
+              state.copy(
+                loading = false,
+                error = Some(NotYetCovered()),
+                phase = Phase.Idle,
+                givenUpOn = Some(after)
+              ),
+              Some(Outcome.Error(state.loadNumber))
+            )
+          // A load that asked for nothing: handled as a failed load whose
+          // error is `NotYetCovered`, by the `Failed` case below
+          case Phase.InFlight(None, _, _) =>
             step(invalidatePrevious)(state, Failed(key, NotYetCovered()))
 
       // Ignore failure if the key doesn't match the current one
@@ -302,14 +348,14 @@ object RefreshModel:
                 )
               )
             )
-      // Launch a reload, and invalidate previous state if needed. A value kept
-      // on screen sends its cursor as `after`, so that the answer is not
-      // refused as older than it
+      // Launch a reload, and invalidate previous state if needed. It asks for
+      // the cursor of a value kept on screen, so that the answer is not refused
+      // as older than it, and for the events the running load waited for
       case KeyChanged(key) =>
         val kept =
           if state.key.exists(invalidatePrevious(_, key)) then None
           else state.value
-        val after = kept.map(_ => state.cursor)
+        val after = newest(kept.map(_ => state.cursor), waitedFor(state))
         (
           state.copy(
             key = Some(key),
@@ -317,7 +363,8 @@ object RefreshModel:
             loading = true,
             error = None,
             phase = Phase.InFlight(after, 0, None),
-            loadNumber = newLoadNumber
+            loadNumber = newLoadNumber,
+            givenUpOn = None
           ),
           Some(Outcome.InitialLoad(key, after, newLoadNumber))
         )
