@@ -161,7 +161,8 @@ final class RefreshedLiveData[K, A](
 
   /** Compared with a new read once no reload runs: see `SyncCheck`. The
     * source's version is the position of the value shown (compared for
-    * equality only, and positions are unique).
+    * equality only, and positions are unique). The read asks the server to
+    * cover the last event received, so that it is never compared stale.
     */
   override val syncS: Signal[SyncStatus] =
     SyncCheck(
@@ -175,7 +176,10 @@ final class RefreshedLiveData[K, A](
           state.value
         )
       ),
-      k => load(k, None).map((value, _) => value),
+      k =>
+        IO(feed.lastCursor)
+          .flatMap(after => load(k, after))
+          .map((value, _) => value),
       same
     )
 

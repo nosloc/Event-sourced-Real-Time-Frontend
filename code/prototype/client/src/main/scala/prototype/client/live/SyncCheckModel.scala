@@ -1,5 +1,6 @@
 package prototype.client.live
 
+import prototype.api.NotYetCovered
 import prototype.client.live.LiveFeed.StreamStatus
 import prototype.client.live.SyncStatus.Check
 
@@ -110,6 +111,11 @@ object SyncCheckModel:
             (state.head, result) match
               // The stream left `UpToDate` meanwhile
               case (None, _) => (idle, None)
+
+              // The server has not applied every event up to the read's
+              // `after` yet: nothing to compare, the next tick reads again
+              case (Some(_), Left(NotYetCovered())) =>
+                (idle.copy(check = Check.NotCovered, syncedAt = None), None)
 
               case (Some(_), Left(error)) =>
                 val failures = state.check match

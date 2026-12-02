@@ -1,6 +1,6 @@
 package prototype.client.live
 
-import prototype.api.EventMessage
+import prototype.api.{Cursor, EventMessage}
 import prototype.client.Api
 import prototype.shared.StreamOpened
 
@@ -36,6 +36,11 @@ final class LiveFeed:
     events
       .collect { case FeedMessage.Event(message) => message.cursor.position }
       .scanLeft(-1L)(_ max _)
+
+  // The cursor of the last event received, none before the first one. The
+  // stream delivers in delivery order, so it is the newest one
+  private val lastCursorVar: Var[Option[Cursor]] = Var(None)
+  def lastCursor: Option[Cursor] = lastCursorVar.now()
 
   // The position of the last event received, -1 before the first one: the
   // event a step of the trace belongs to
@@ -82,6 +87,7 @@ final class LiveFeed:
                 TraceStep.Kind.Received(message.eventType, message.payload),
                 message.cursor.position
               )
+              lastCursorVar.set(Some(message.cursor))
               messages.emit(FeedMessage.Event(message))
               tracer.record(TraceStep.Kind.Ended, message.cursor.position)
             case Left(error) =>

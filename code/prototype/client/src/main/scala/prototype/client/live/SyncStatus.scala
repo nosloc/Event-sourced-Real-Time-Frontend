@@ -47,6 +47,9 @@ object SyncStatus:
     case WaitingForStream(stream: StreamStatus)
     // The source is loading (first load, new key): nothing to compare yet
     case Loading
+    // The server's read models have not applied every event the browser
+    // received yet: nothing to compare until they have
+    case NotCovered
     // The last comparison found the same value as the server
     case Synced
     // One comparison differed: maybe a read model still catching up, checked
@@ -59,7 +62,8 @@ object SyncStatus:
 
     def level: Level = this match
       case Synced => Level.Synced
-      case NotChecked | WaitingForStream(_) | Loading | Suspect(_) =>
+      case NotChecked | WaitingForStream(_) | Loading | NotCovered |
+          Suspect(_) =>
         Level.Pending
       case Failed(_, _)   => Level.Failed
       case Diverged(_, _) => Level.Diverged
@@ -79,6 +83,7 @@ object SyncStatus:
           case StreamStatus.NotChecked | StreamStatus.UpToDate(_) =>
             "waiting for the stream's check"
       case Loading           => "loading"
+      case NotCovered        => "waiting: the server is catching up"
       case Synced            => "matches the server"
       case Suspect(diff)     => s"differs, checking again (${diff.summary})"
       case Diverged(diff, n) => s"differs, $n checks in a row (${diff.summary})"
