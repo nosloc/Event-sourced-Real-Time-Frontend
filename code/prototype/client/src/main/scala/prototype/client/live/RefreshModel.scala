@@ -9,13 +9,16 @@ import prototype.shared.Cursors.given
 
 object RefreshModel:
 
-  /** The time between two retries of a load answered "not yet": a retry is
-    * cheap, the server computes nothing until it covers the event
+  /** The delay before the first retry of a load answered "not yet": short, a
+    * retry is cheap (the server computes nothing until it covers the event)
     */
-  val RetryInterval: FiniteDuration = 500.millis
+  val FirstRetryDelay: FiniteDuration = 100.millis
 
-  /** How many times a load is asked again for one event: about 10 s */
-  val MaxRetries: Int = 20
+  /** The longest delay between two retries: the delay doubles up to it */
+  val MaxRetryDelay: FiniteDuration = 2.seconds
+
+  /** How many times a load is asked again for one event: about 11 s */
+  val MaxRetries: Int = 9
 
   /** The delay before a retry.
     *
@@ -25,11 +28,15 @@ object RefreshModel:
     *   a random number in [0, 1): it spreads the delay by ±50 %, so that the
     *   tabs that got the same event do not retry together
     * @return
-    *   `RetryInterval`, spread
+    *   `FirstRetryDelay` doubled at each attempt, at most `MaxRetryDelay`,
+    *   then spread
     */
   def retryDelay(attempt: Int, jitter: Double): FiniteDuration =
     if attempt <= 0 then Duration.Zero
-    else (RetryInterval.toMillis * (0.5 + jitter)).round.millis
+    else
+      val doubled = FirstRetryDelay.toMillis << (attempt - 1).min(30)
+      val base = doubled.min(MaxRetryDelay.toMillis)
+      (base * (0.5 + jitter)).round.millis
 
   enum Input[+K, +A]:
     case Opened(key: K)
@@ -44,8 +51,8 @@ object RefreshModel:
     /** Nothing is happening */
     case Idle
 
-    /** Waiting for an answer. While retrying, `after` stays: asking for a
-      * newer event at once would chase the head of a lagging read model.
+    /** Waiting for an answer. While retrying, `after` stays: asking for a newer
+      * event at once would chase the head of a lagging read model.
       *
       * @param after
       *   what the load asks the server to cover, none for a load from scratch
