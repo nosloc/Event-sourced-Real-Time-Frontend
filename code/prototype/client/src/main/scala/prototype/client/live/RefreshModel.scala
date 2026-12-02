@@ -71,8 +71,8 @@ object RefreshModel:
     */
   enum Outcome[+K, +A]:
     // A load from scratch for `key` (stream opened, key changed): the loads
-    // still in flight are dropped. `after` is the value's cursor on a
-    // reconnect, so that the answer is not refused as older than it
+    // still in flight are dropped. `after` is the cursor of the value kept on
+    // screen, if any, so that the answer is not refused as older than it
     case InitialLoad(key: K, after: Option[Cursor], loadNumber: Int)
     // A load launched at once for the event at `cursor`, its `after`
     case Load(key: K, cursor: Cursor, loadNumber: Int)
@@ -302,21 +302,24 @@ object RefreshModel:
                 )
               )
             )
-      // Launch a reload, and invalidate previous state if needed
+      // Launch a reload, and invalidate previous state if needed. A value kept
+      // on screen sends its cursor as `after`, so that the answer is not
+      // refused as older than it
       case KeyChanged(key) =>
-        val newState =
+        val kept =
+          if state.key.exists(invalidatePrevious(_, key)) then None
+          else state.value
+        val after = kept.map(_ => state.cursor)
+        (
           state.copy(
             key = Some(key),
+            value = kept,
             loading = true,
             error = None,
-            phase = Phase.InFlight(None, 0, None),
+            phase = Phase.InFlight(after, 0, None),
             loadNumber = newLoadNumber
-          )
-        (
-          if state.key.exists(invalidatePrevious(_, key)) then
-            newState.copy(value = None)
-          else newState,
-          Some(Outcome.InitialLoad(key, None, newLoadNumber))
+          ),
+          Some(Outcome.InitialLoad(key, after, newLoadNumber))
         )
   end step
 end RefreshModel

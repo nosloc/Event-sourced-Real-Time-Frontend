@@ -185,9 +185,33 @@ class RefreshModelSpec extends AnyFlatSpec with Matchers:
       Input.KeyChanged("j"),
       Input.NotYet("k")
     )
-    outs.last shouldBe Outcome.InitialLoad("j", None, 4)
+    outs.last shouldBe Outcome.InitialLoad("j", Some(at(10)), 4)
     state.key shouldBe Some("j")
-    state.phase shouldBe Phase.InFlight(None, 0, None)
+    state.phase shouldBe Phase.InFlight(Some(at(10)), 0, None)
+  }
+
+  it should "ask the server to cover the value kept, so that the new key's answer is shown (a period change)" in {
+    // The value's cursor was raised to a covered `after` (12). Without it as
+    // `after`, the new key's answer would only claim its oldest checkpoint and
+    // be refused as older; with it, the server answers at 12 or above
+    val (state, outs) = run(
+      shown,
+      Input.EventArrived(at(12)),
+      Input.Loaded("k", "v12", at(12)),
+      Input.KeyChanged("j"),
+      Input.Loaded("j", "j12", at(12))
+    )
+    outs(2) shouldBe Outcome.InitialLoad("j", Some(at(12)), 3)
+    state.value shouldBe Some("j12")
+    state.phase shouldBe Phase.Idle
+  }
+
+  it should "send no after when it clears the value (a company change)" in {
+    val (state, outs) =
+      RefreshModel
+        .step[String, String]((_, _) => true)(shown, Input.KeyChanged("j"))
+    outs shouldBe Some(Outcome.InitialLoad("j", None, 2))
+    state.value shouldBe None
   }
 
   "The retry delay" should "be none for an immediate ask, then double from 100 ms up to 2 s" in {
