@@ -19,8 +19,8 @@ final class EventFeed(
 ):
 
   /** Never ends on its own. Starts with a `None`, sent once the subscription is
-    * in place, so no event published after it can be missed. Then one `Some` per
-    * new event, in the order the projection delivers them.
+    * in place, so no event published after it can be missed. Then one `Some`
+    * per new event, in the order the projection delivers them.
     */
   def stream: Stream[IO, Option[EventMessage]] =
     Stream

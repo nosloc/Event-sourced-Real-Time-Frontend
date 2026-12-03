@@ -15,12 +15,13 @@ import org.scalatest.matchers.should.Matchers
 import smithy4s.Blob
 import smithy4s.json.Json
 
-/** The live stream of new events, on a real Postgres in Docker: the event
-  * feed projection publishes each event, the stream sends those published after
-  * it opened. Each company created writes exactly one event, and on a fresh
+/** The live stream of new events, on a real Postgres in Docker: the event feed
+  * projection publishes each event, the stream sends those published after it
+  * opened. Each company created writes exactly one event, and on a fresh
   * database the first one is at position 1. Docker must be running.
   */
-class EventFeedSpec extends AsyncFlatSpec
+class EventFeedSpec
+    extends AsyncFlatSpec
     with AsyncIOSpec
     with Matchers
     with PostgresSuite:
@@ -35,7 +36,10 @@ class EventFeedSpec extends AsyncFlatSpec
   private def opened[A](read: IO[A]): IO[Fiber[IO, Throwable, A]] =
     read.timeout(10.seconds).start <* IO.sleep(500.millis)
 
-  private def firstEvents(app: App.Services, count: Int): IO[List[EventMessage]] =
+  private def firstEvents(
+      app: App.Services,
+      count: Int
+  ): IO[List[EventMessage]] =
     app.eventFeed.stream
       .collect { case Some(message) => message }
       .take(count.toLong)
@@ -48,7 +52,10 @@ class EventFeedSpec extends AsyncFlatSpec
   // The first event of the response after the StreamOpened message: all its
   // lines (an event ends at a blank line; http4s writes `data:` before `id:`).
   // Keep-alive comments are skipped
-  private def firstMessage(app: App.Services, request: Request[IO]): IO[List[String]] =
+  private def firstMessage(
+      app: App.Services,
+      request: Request[IO]
+  ): IO[List[String]] =
     app.routes.orNotFound
       .run(request)
       .flatMap(

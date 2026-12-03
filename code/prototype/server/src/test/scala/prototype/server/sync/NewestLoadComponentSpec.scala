@@ -29,7 +29,8 @@ import org.scalatest.matchers.should.Matchers
   * list read meanwhile, its snapshot plus its catch-up, must hold exactly the
   * companies the event store holds up to its head. Docker must be running.
   */
-class NewestLoadComponentSpec extends AsyncFlatSpec
+class NewestLoadComponentSpec
+    extends AsyncFlatSpec
     with AsyncIOSpec
     with Matchers
     with PostgresSuite:
@@ -49,7 +50,7 @@ class NewestLoadComponentSpec extends AsyncFlatSpec
       codec.decode(EventTypeName.fromString(message.eventType), message.payload)
     ).flatMap {
       case created: CompanyCreated => IO.pure(created.id)
-      case other =>
+      case other                   =>
         IO.raiseError(IllegalStateException(s"Not a company creation: $other"))
     }
 
@@ -60,10 +61,12 @@ class NewestLoadComponentSpec extends AsyncFlatSpec
   ): IO[List[ListCompaniesOutput]] =
     def loop(read: List[ListCompaniesOutput]): IO[List[ListCompaniesOutput]] =
       done.get.flatMap(finished =>
-        app.companies.listCompanies().flatMap(answer =>
-          if finished then IO.pure((answer :: read).reverse)
-          else IO.sleep(100.millis) *> loop(answer :: read)
-        )
+        app.companies
+          .listCompanies()
+          .flatMap(answer =>
+            if finished then IO.pure((answer :: read).reverse)
+            else IO.sleep(100.millis) *> loop(answer :: read)
+          )
       )
     loop(Nil)
 
@@ -78,12 +81,17 @@ class NewestLoadComponentSpec extends AsyncFlatSpec
             _ <- app.faults.set(slowCompanies)
             done <- Ref.of[IO, Boolean](false)
             writer <- (1 to 12).toList
-              .traverse_(i => app.companies.createCompany(s"Clinic $i", address))
+              .traverse_(i =>
+                app.companies.createCompany(s"Clinic $i", address)
+              )
               .guarantee(done.set(true))
               .start
             answers <- listUntil(app, done)
             _ <- writer.joinWithNever
-            stored <- app.eventStore.listEvents(0L, EventStoreServiceImpl.MaxTake)
+            stored <- app.eventStore.listEvents(
+              0L,
+              EventStoreServiceImpl.MaxTake
+            )
             created = stored.events.filter(_.eventType == "CompanyCreated")
             checked <- answers.traverse { answer =>
               for
@@ -116,11 +124,30 @@ class NewestLoadComponentSpec extends AsyncFlatSpec
     freshDatabase.use { postgres =>
       TestApp.make(postgres).use { app =>
         for
-          company <- app.companies.createCompany("Example Clinic", address).map(_.companyId)
-          _ <- app.therapists.createTherapist("Ann", "Lee", TherapistId("abc"), company, Role.PHYSICIAN)
-          _ <- app.therapists.createTherapist("Bob", "Ray", TherapistId("xyz"), company, Role.PSYCHOLOGIST)
+          company <- app.companies
+            .createCompany("Example Clinic", address)
+            .map(_.companyId)
+          _ <- app.therapists.createTherapist(
+            "Ann",
+            "Lee",
+            TherapistId("abc"),
+            company,
+            Role.PHYSICIAN
+          )
+          _ <- app.therapists.createTherapist(
+            "Bob",
+            "Ray",
+            TherapistId("xyz"),
+            company,
+            Role.PSYCHOLOGIST
+          )
           created <- app.appointments
-            .createAppointment(List(TherapistId("abc")), Nil, AppointmentType.INDIVIDUAL, range(10, 11))
+            .createAppointment(
+              List(TherapistId("abc")),
+              Nil,
+              AppointmentType.INDIVIDUAL,
+              range(10, 11)
+            )
             .map(_.appointment)
           _ <- app.appointments.updateAppointment(
             created.appointmentId,
@@ -129,12 +156,20 @@ class NewestLoadComponentSpec extends AsyncFlatSpec
             Nil,
             range(10, 11)
           )
-          listed <- app.appointments.listTherapistAppointments(TherapistId("xyz"))
+          listed <- app.appointments.listTherapistAppointments(
+            TherapistId("xyz")
+          )
           stored <- app.eventStore.listEvents(0L, EventStoreServiceImpl.MaxTake)
-          joined = stored.events.filter(_.eventType == "TherapistAddedToAppointment").last
+          joined = stored.events
+            .filter(_.eventType == "TherapistAddedToAppointment")
+            .last
         yield
-          listed.appointments.map(_.appointmentId) shouldBe List(created.appointmentId)
-          listed.catchUp.events.map(_.eventType) should contain("TherapistAddedToAppointment")
+          listed.appointments.map(_.appointmentId) shouldBe List(
+            created.appointmentId
+          )
+          listed.catchUp.events.map(_.eventType) should contain(
+            "TherapistAddedToAppointment"
+          )
           // Every event the browser may have applied is at or below the head
           listed.catchUp.head should be >= joined.cursor
       }
