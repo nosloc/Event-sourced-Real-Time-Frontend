@@ -89,7 +89,7 @@ class StreamWatchSpec extends AnyFlatSpec with Matchers:
     run(opened, Input.WaitOver -> 1_000.0) shouldBe (opened, Nil)
   }
 
-  it should "reopen at once, without closing, when the browser gave up" in {
+  it should "wait to reopen without the silence, and without closing, when the browser gave up" in {
     val (state, outcomes) = run(opened, Input.GaveUp -> 2_000.0)
     outcomes shouldBe List(Outcome.WaitFor(1.second, closeStream = false))
     state.phase shouldBe Phase.WaitingReopen
