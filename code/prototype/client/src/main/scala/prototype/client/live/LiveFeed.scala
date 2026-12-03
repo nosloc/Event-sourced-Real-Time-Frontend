@@ -1,8 +1,9 @@
 package prototype.client.live
 
-import prototype.api.{Cursor, EventMessage}
-import prototype.client.Api
-import prototype.shared.StreamOpened
+import scala.scalajs.js
+
+import prototype.api.{Cursor, EventMessage, Heartbeat}
+import prototype.shared.{StreamHeartbeat, StreamOpened}
 
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
@@ -13,7 +14,9 @@ import smithy4s.json.Json
   * messages go to one bus, in the order received: `Opened` once the server is
   * subscribed, then one `Event` per stored event, and `Closed` when the
   * connection drops. The browser then reconnects on its own and sends `Opened`
-  * again.
+  * again. A watchdog (`StreamWatch`, built at each mount) closes and reopens
+  * the stream when nothing comes for too long, heartbeats included, or when the
+  * browser gave up.
   *
   * One feed is shared by every live data of a page, and they can be built at
   * any time: `isOpenS` tells whether the stream is open now, and `openings`
@@ -23,13 +26,16 @@ import smithy4s.json.Json
 final class LiveFeed:
   import LiveFeed.*
 
-  // Whether the stream is open, so that a listener that starts after the
-  // stream opened can still start as if it had just opened
-  private val isOpen: Var[Boolean] = Var(false)
-  val isOpenS: Signal[Boolean] = isOpen.signal
   // The real time event bus
   private val messages: EventBus[FeedMessage] = new EventBus[FeedMessage]
   val events: EventStream[FeedMessage] = messages.events
+  // The stream of this mount, none while waiting to reopen
+  private val source: Var[Option[dom.EventSource]] = Var(None)
+
+  // Whether the server confirmed the stream (`StreamOpened`) and nothing
+  // dropped it since
+  private val isOpenVar: Var[Boolean] = Var(false)
+  val isOpenS: Signal[Boolean] = isOpenVar.signal
   // The highest position received, -1 before the first event: compared with
   // the store's head (a position). Not the last: a late commit has a lower one
   val highestPositionS: Signal[Long] =
@@ -52,18 +58,27 @@ final class LiveFeed:
   // Records the steps of each event, for the step-by-step mode
   val tracer: Tracer = new Tracer
 
-  // While the stream is open, the store's head every few seconds (or the error
-  // that kept it from being read); None while the stream is closed
+  // The heartbeats received, each with the store's head
+  private val heartbeatBus: EventBus[Heartbeat] = new EventBus[Heartbeat]
+
+  // The store's head at each heartbeat; None when the stream closes
   private val headChecks: EventStream[Option[Either[Throwable, Long]]] =
-    isOpenS.flatMapSwitch(open =>
-      if open then
-        EventStream
-          .periodic(StreamCheckIntervalMillis)
-          .flatMapSwitch(_ =>
-            Api.stream(Api.eventStore.getHeadPosition().map(_.position))
-          )
-          .map(Some(_))
-      else EventStream.fromValue(None)
+    EventStream.merge(
+      heartbeatBus.events.map(heartbeat => Some(Right(heartbeat.head))),
+      isOpenS.changes.filter(open => !open).mapTo(None)
+    )
+
+  // What the stream and the wait tell the watchdog
+  private val watchInputs: EventBus[StreamWatch.Input] =
+    new EventBus[StreamWatch.Input]
+
+  // The watchdog's inputs: the bus, and a tick every `CheckEvery`
+  private val connectionInputs: EventStream[StreamWatch.Input] =
+    EventStream.merge(
+      watchInputs.events,
+      EventStream
+        .periodic(StreamWatch.CheckEvery.toMillis.toInt)
+        .mapTo(StreamWatch.Input.Tick)
     )
 
   // Where the feed is in relation to the store's head, as `StreamStatus`.
@@ -77,52 +92,113 @@ final class LiveFeed:
       .map(_.status)
 
   def bind(): Mod[HtmlElement] =
-    onMountUnmountCallbackWithState(
-      mount = _ => {
-        val source = new dom.EventSource(sseURL)
-        source.onmessage = event =>
-          Json.read[EventMessage](Blob(event.data.toString)) match
-            case Right(message) =>
-              tracer.record(
-                TraceStep.Kind.Received(message.eventType, message.payload),
-                message.cursor.position
-              )
-              lastCursorVar.set(Some(message.cursor))
-              messages.emit(FeedMessage.Event(message))
-              tracer.record(TraceStep.Kind.Ended, message.cursor.position)
-            case Left(error) =>
-              dom.console.warn(
-                s"Stream message not decoded: ${error.getMessage}"
-              )
-        source.addEventListener(
-          StreamOpened.EventType,
-          _ => {
-            isOpen.set(true)
-            messages.emit(FeedMessage.Opened)
-          }
-        )
-        source.onerror = _ => {
-          isOpen.set(false)
+    Seq(
+      onMountUnmountCallback(
+        mount = _ => {
+          source.set(Some(open()))
+        },
+        unmount = _ => {
+          isOpenVar.set(false)
           messages.emit(FeedMessage.Closed)
+          source.now().foreach(_.close())
+          source.set(None)
         }
-        source
-      },
-      unmount = (_, stream) => {
-        isOpen.set(false)
-        stream.foreach(_.close())
-      }
+      ),
+      onMountCallback(ctx =>
+        given Owner = ctx.owner
+        val outcomes = watchOutcomes()
+        outcomes.foreach(carryOut)
+        // Wait before a reopening, ends with this mount
+        outcomes
+          .collect { case StreamWatch.Outcome.WaitFor(delay, _) =>
+            delay
+          }
+          .flatMapSwitch(delay => EventStream.delay(delay.toMillis.toInt))
+          .foreach(_ => watchInputs.emit(StreamWatch.Input.WaitOver))
+      )
     )
   end bind
+
+  // The wall clock: a laptop sleep counts as silence
+  private def nowMillis(): Double = js.Date.now()
+
+  private def open(): dom.EventSource =
+    val opened = new dom.EventSource(sseURL)
+    opened.onmessage = event =>
+      watchInputs.emit(StreamWatch.Input.Arrived)
+      Json.read[EventMessage](Blob(event.data.toString)) match
+        case Right(message) =>
+          tracer.record(
+            TraceStep.Kind.Received(message.eventType, message.payload),
+            message.cursor.position
+          )
+          lastCursorVar.set(Some(message.cursor))
+          messages.emit(FeedMessage.Event(message))
+          tracer.record(TraceStep.Kind.Ended, message.cursor.position)
+        case Left(error) =>
+          dom.console.warn(
+            s"Stream message not decoded: ${error.getMessage}"
+          )
+    opened.addEventListener(
+      StreamOpened.EventType,
+      (_: dom.Event) => {
+        watchInputs.emit(StreamWatch.Input.StreamOpened)
+        isOpenVar.set(true)
+        messages.emit(FeedMessage.Opened)
+      }
+    )
+    opened.addEventListener(
+      StreamHeartbeat.EventType,
+      (event: dom.MessageEvent) => {
+        watchInputs.emit(StreamWatch.Input.Arrived)
+        Json.read[Heartbeat](Blob(event.data.toString)) match
+          case Right(heartbeat) => heartbeatBus.emit(heartbeat)
+          case Left(error)      =>
+            dom.console.warn(s"Heartbeat not decoded: ${error.getMessage}")
+      }
+    )
+    opened.onerror = _ => {
+      isOpenVar.set(false)
+      messages.emit(FeedMessage.Closed)
+      // CLOSED: the browser gave up; CONNECTING: it retries on its own
+      if opened.readyState == dom.EventSource.CLOSED then
+        watchInputs.emit(StreamWatch.Input.GaveUp)
+    }
+    opened
 
   // Fires once at start if the stream is already open, then on each `Opened`
   def openings: EventStream[Unit] =
     EventStream
       .unit()
-      .filter(_ => isOpen.now())
+      .filterWith(isOpenS)
       .mergeWith(events.collect { case FeedMessage.Opened =>
         ()
       })
   end openings
+
+  // A fresh watchdog for one mount: its own state, starting now
+  private def watchOutcomes(): EventStream[StreamWatch.Outcome] =
+    connectionInputs
+      .scanLeft(
+        (StreamWatch.initial(nowMillis()), Option.empty[StreamWatch.Outcome])
+      ) { case ((state, _), input) =>
+        StreamWatch.step(state, input, nowMillis())
+      }
+      .changes
+      .collect { case (_, Some(outcome)) => outcome }
+
+  // Carries out what the watchdog decided
+  private def carryOut(outcome: StreamWatch.Outcome): Unit =
+    import StreamWatch.Outcome.*
+    outcome match
+      case WaitFor(_, closeStream) =>
+        if closeStream then
+          source.now().foreach(_.close())
+          source.set(None)
+          isOpenVar.set(false)
+          messages.emit(FeedMessage.Closed)
+      case OpenNow =>
+        source.set(Some(open()))
 
 end LiveFeed
 
@@ -134,9 +210,6 @@ object LiveFeed:
     case Closed
 
   val sseURL = "/api/events/stream"
-
-  // How often `streamStatusS` reads the store's head
-  val StreamCheckIntervalMillis = 2000
 
   /** Whether the browser keeps up with the store, as `streamStatusS` shows it.
     */
