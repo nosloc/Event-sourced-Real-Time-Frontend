@@ -90,3 +90,8 @@
   font-size: 14px;
   font-weight: 600;
 }
+
+/* In the edit modal: one stream switch per row */
+.faults__switch {
+  margin-bottom: var(--space-2);
+}

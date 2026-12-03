@@ -5,12 +5,14 @@ import prototype.client.{Api, ErrorMessages}
 import prototype.client.Api.ApiCall
 import prototype.client.views.components.{FormRow, Modal}
 
+import com.raquo.laminar.api.L
 import com.raquo.laminar.api.L.*
 import smithy4s.http.RawErrorResponse
 
-/** The delays the server adds on purpose, to make the live views' problems
-  * happen on the running prototype: one after each snapshot, one per read
-  * model. The server holds them in memory (a restart turns them off) and
+/** The faults the server adds on purpose, to make the live views' problems
+  * happen on the running prototype: a delay after each snapshot, one per read
+  * model, and two switches on the live stream (stall the streams, stall the
+  * feed). The server holds them in memory (a restart turns them off) and
   * answers 404 when it runs with faults off.
   */
 object FaultsView:
@@ -18,17 +20,23 @@ object FaultsView:
   val MaxDelayMillis = 60000
 
   /** No fault at all: what "Turn all off" sends. */
-  val none: Faults = Faults(DelayMillis(0), Nil)
+  val none: Faults =
+    Faults(DelayMillis(0), Nil, streamsStalled = false, feedStalled = false)
 
-  /** Whether any delay is on, for the "Faults on" pill. */
+  /** Whether any fault is on, for the "Faults on" pill. */
   def anyOn(faults: Faults): Boolean =
     faults.snapshotDelayMillis.value > 0 ||
-      faults.readModelDelays.exists(_.delayMillis.value > 0)
+      faults.readModelDelays.exists(_.delayMillis.value > 0) ||
+      faults.streamsStalled || faults.feedStalled
 
-  /** The form as typed: one text per delay, in milliseconds. */
+  /** The form as typed: one text per delay, in milliseconds, and the two stream
+    * switches.
+    */
   final case class FaultsForm(
       snapshot: String,
       readModels: Map[ReadModel, String],
+      streamsStalled: Boolean,
+      feedStalled: Boolean,
       showErrors: Boolean = false
   ):
     def readModelText(readModel: ReadModel): String =
@@ -48,7 +56,7 @@ object FaultsView:
         readModelDelays <- Option.when(delays.forall(_.isDefined))(
           delays.flatten.filter(_.delayMillis.value > 0)
         )
-      yield Faults(snapshotDelay, readModelDelays)
+      yield Faults(snapshotDelay, readModelDelays, streamsStalled, feedStalled)
 
     def displayError(error: FaultsForm => Option[String]): Option[String] =
       error(this).filter(_ => showErrors)
@@ -60,7 +68,9 @@ object FaultsView:
         faults.snapshotDelayMillis.value.toString,
         ReadModel.values
           .map(readModel => readModel -> delayOf(faults, readModel).toString)
-          .toMap
+          .toMap,
+        faults.streamsStalled,
+        faults.feedStalled
       )
 
   // An empty field means no delay
@@ -91,7 +101,7 @@ object FaultsView:
         h1("Faults"),
         p(
           cls := "faults__intro",
-          "Delays the server adds on purpose, to make the live views' " +
+          "Faults the server adds on purpose, to make the live views' " +
             "problems happen. Kept in memory: a server restart turns them " +
             "all off."
         )
@@ -150,6 +160,20 @@ object FaultsView:
             label(readModel),
             appliedVar.signal.map(delayOf(_, readModel))
           )
+        )
+      ),
+      renderGroup(
+        "Live stream",
+        "Stalling the streams stops every open stream without closing it " +
+          "(no event, no heartbeat): a silent dead link, which the browser's " +
+          "watchdog reopens. Stalling the feed stops the new events only: " +
+          "the heartbeats go on, and the streams show as behind.",
+        List(
+          renderSwitch(
+            "Stall the streams",
+            appliedVar.signal.map(_.streamsStalled)
+          ),
+          renderSwitch("Stall the feed", appliedVar.signal.map(_.feedStalled))
         )
       ),
       child.maybe <-- errorVar.signal.map(
@@ -215,6 +239,36 @@ object FaultsView:
       )
     )
 
+  // One switch as the server holds it: "On" or "Off"
+  private def renderSwitch(name: String, onS: Signal[Boolean]): HtmlElement =
+    li(
+      cls := "faults__delay",
+      span(cls := "faults__name", name),
+      span(
+        cls := "faults__value",
+        cls("faults__value--on") <-- onS,
+        text <-- onS.map(on => if on then "On" else "Off")
+      )
+    )
+
+  // A switch of the form, for one stream fault
+  private def switchRow(name: String, onVar: Var[Boolean]): HtmlElement =
+    div(
+      cls := "faults__switch",
+      L.label(
+        cls := "switch",
+        input(
+          typ := "checkbox",
+          cls := "switch__input",
+          role := "switch",
+          checked <-- onVar.signal,
+          onInput.mapToChecked --> onVar.writer
+        ),
+        span(cls := "switch__track", aria.hidden := true),
+        span(cls := "switch__label", name)
+      )
+    )
+
   // The form, filled with what the server holds when it opens
   private def renderEditModal(
       initial: Faults,
@@ -256,6 +310,19 @@ object FaultsView:
               form.copy(readModels = form.readModels.updated(readModel, text))
             ),
             formVar.signal.map(_.displayError(_.readModelError(readModel)))
+          )
+        ),
+        h3(cls := "faults__subtitle", "Live stream"),
+        switchRow(
+          "Stall the streams",
+          formVar.zoomLazy(_.streamsStalled)((form, on) =>
+            form.copy(streamsStalled = on)
+          )
+        ),
+        switchRow(
+          "Stall the feed",
+          formVar.zoomLazy(_.feedStalled)((form, on) =>
+            form.copy(feedStalled = on)
           )
         ),
         child.maybe <-- errorVar.signal.map(

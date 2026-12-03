@@ -13,6 +13,18 @@ structure Cursor {
     position: Long
 }
 
+// Sent on each event stream at a fixed period, even when no event comes: the
+// browser knows the link is alive, and how far the store is
+structure Heartbeat {
+    // The store's head (its highest position) when the heartbeat was sent
+    @required
+    head: Long
+
+    // The server's time when the heartbeat was sent
+    @required
+    at: Timestamp
+}
+
 // A cursor as text, for a request: `Cursors.encode` writes it, `Cursors.decode`
 // reads it. Text on the wire, so a store whose cursor is not a pair keeps the
 // same API

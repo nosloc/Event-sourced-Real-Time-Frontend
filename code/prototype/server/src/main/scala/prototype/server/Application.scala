@@ -180,7 +180,7 @@ object App extends IOApp.Simple:
           ),
           Some(appointmentUpdates)
         )
-        registered.run(EventFeedProjection(publishedEvents))
+        registered.run(EventFeedProjection(publishedEvents, faults.feedWait))
       }
       // A dashboard asked with `after` is computed only once the store has
       // delivered up to it and both read models cover it; before, it answers
@@ -217,7 +217,11 @@ object App extends IOApp.Simple:
         events.eventStore,
         PrototypeEventCodec.eventCodec
       )
-      eventFeed = EventFeed(PrototypeEventCodec.eventCodec, publishedEvents)
+      eventFeed <- EventFeed.make(
+        PrototypeEventCodec.eventCodec,
+        publishedEvents,
+        events.eventStore
+      )
       tokens <- Resource.eval(Ref.of[IO, Map[Token, TherapistId]](Map.empty))
       authServiceImpl = new AuthServiceImpl(tokens, therapistServiceImpl)
       authChecker = AuthChecker(tokens)
@@ -233,7 +237,7 @@ object App extends IOApp.Simple:
         demoDataServiceImpl,
         eventStoreServiceImpl,
         Option.when(faults.enabled)(FaultInjectionServiceImpl(faults)),
-        EventFeedRoutes(eventFeed),
+        EventFeedRoutes(eventFeed, faults.streamWait),
         authServiceImpl
       )
     yield Services(

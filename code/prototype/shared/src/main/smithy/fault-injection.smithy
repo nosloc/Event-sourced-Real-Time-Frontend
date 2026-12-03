@@ -51,6 +51,16 @@ structure Faults {
     // entry
     @required
     readModelDelays: ReadModelDelays
+
+    // The open event streams send nothing (no event, no heartbeat) without
+    // closing: a silent dead link
+    @required
+    streamsStalled: Boolean
+
+    // The feed stops publishing the new events; the streams still send their
+    // heartbeats
+    @required
+    feedStalled: Boolean
 }
 
 list ReadModelDelays {

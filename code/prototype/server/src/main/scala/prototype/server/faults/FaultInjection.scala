@@ -37,10 +37,34 @@ final class FaultInjection private (
   def readModelWait(readModel: ReadModel): IO[Unit] =
     if enabled then readModelDelay(readModel).flatMap(IO.sleep) else IO.unit
 
+  /** What an event stream runs before each message: waits while the streams are
+    * stalled, nothing when off.
+    */
+  def streamWait: IO[Unit] = waitWhile(_.streamsStalled)
+
+  /** What the feed runs before publishing each event: waits while the feed is
+    * stalled, nothing when off.
+    */
+  def feedWait: IO[Unit] = waitWhile(_.feedStalled)
+
+  // Checks again every `StallCheck` while the fault is on
+  private def waitWhile(stalled: Faults => Boolean): IO[Unit] =
+    if !enabled then IO.unit
+    else
+      current.flatMap(faults =>
+        if stalled(faults) then
+          IO.sleep(FaultInjection.StallCheck) *> waitWhile(stalled)
+        else IO.unit
+      )
+
 object FaultInjection:
 
   /** No fault at all. */
-  val none: Faults = Faults(DelayMillis(0), Nil)
+  val none: Faults =
+    Faults(DelayMillis(0), Nil, streamsStalled = false, feedStalled = false)
+
+  /** How often a stalled stream or feed checks whether the fault is still on */
+  val StallCheck: FiniteDuration = 200.millis
 
   def make(enabled: Boolean): IO[FaultInjection] =
     Ref.of[IO, Faults](none).map(new FaultInjection(enabled, _))

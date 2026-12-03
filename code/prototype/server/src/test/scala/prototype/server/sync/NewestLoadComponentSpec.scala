@@ -42,7 +42,9 @@ class NewestLoadComponentSpec
   // Long enough for the lists read during the writes to lag behind them
   private val slowCompanies = Faults(
     DelayMillis(0),
-    List(ReadModelDelay(ReadModel.COMPANIES, DelayMillis(150)))
+    List(ReadModelDelay(ReadModel.COMPANIES, DelayMillis(150))),
+    streamsStalled = false,
+    feedStalled = false
   )
 
   private def companyId(message: EventMessage): IO[UUID] =

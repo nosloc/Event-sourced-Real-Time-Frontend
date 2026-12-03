@@ -8,6 +8,7 @@ import cats.effect.testing.scalatest.AsyncIOSpec
 import prototype.api.*
 import prototype.server.App
 import prototype.server.support.{PostgresSuite, TestApp}
+import prototype.shared.StreamHeartbeat
 
 import org.http4s.{Method, Request, Uri}
 import org.scalatest.flatspec.AsyncFlatSpec
@@ -51,7 +52,7 @@ class EventFeedSpec
 
   // The first event of the response after the StreamOpened message: all its
   // lines (an event ends at a blank line; http4s writes `data:` before `id:`).
-  // Keep-alive comments are skipped
+  // Heartbeats are skipped
   private def firstMessage(
       app: App.Services,
       request: Request[IO]
@@ -63,8 +64,9 @@ class EventFeedSpec
           .through(fs2.text.utf8.decode)
           .through(fs2.text.lines)
           .split(_.isEmpty)
-          .map(_.toList.filterNot(_.startsWith(":")))
+          .map(_.toList)
           .filter(_.nonEmpty)
+          .filterNot(_.contains(s"event: ${StreamHeartbeat.EventType}"))
           .drop(1)
           .take(1)
           .compile
