@@ -29,7 +29,7 @@ final class LiveFeed:
   // The real time event bus
   private val messages: EventBus[FeedMessage] = new EventBus[FeedMessage]
   val events: EventStream[FeedMessage] = messages.events
-  // The stream of this mount, none while waiting to reopen
+  // The last stream opened, until the watchdog closes it
   private val source: Var[Option[dom.EventSource]] = Var(None)
 
   // Whether the server confirmed the stream (`StreamOpened`) and nothing
@@ -61,10 +61,15 @@ final class LiveFeed:
   // The heartbeats received, each with the store's head
   private val heartbeatBus: EventBus[Heartbeat] = new EventBus[Heartbeat]
 
-  // The store's head at each heartbeat; None when the stream closes
+  // One check per heartbeat: the store's head, or a failure when the server
+  // could not read it. None when the stream closes
   private val headChecks: EventStream[Option[Either[Throwable, Long]]] =
     EventStream.merge(
-      heartbeatBus.events.map(heartbeat => Some(Right(heartbeat.head))),
+      heartbeatBus.events.map(heartbeat =>
+        heartbeat.head match
+          case Some(head) => Some(Right(head))
+          case None       => Some(Left(HeadNotRead))
+      ),
       isOpenS.changes.filter(open => !open).mapTo(None)
     )
 
@@ -203,6 +208,10 @@ final class LiveFeed:
 end LiveFeed
 
 object LiveFeed:
+
+  /** A heartbeat without a head: the server could not read it */
+  private val HeadNotRead =
+    new Exception("The server could not read the store's head")
 
   enum FeedMessage:
     case Opened

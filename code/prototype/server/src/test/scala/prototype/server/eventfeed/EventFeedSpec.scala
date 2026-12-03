@@ -51,14 +51,14 @@ class EventFeedSpec
       .compile
       .toList
 
-  // A heartbeat every 100 ms instead of every `StreamHeartbeat.Period`, and
-  // the faults on
-  private def withFastHeartbeats(
+  // The app with the faults on and a heartbeat every `period` instead of
+  // every `StreamHeartbeat.Period`
+  private def withHeartbeatsEvery(period: FiniteDuration)(
       postgres: PostgresConfig
   ): Resource[IO, App.Services] =
     App.makeWithConfig(
       TestApp.config(postgres).copy(faults = FaultsConfig(enabled = true)),
-      heartbeatPeriod = 100.millis
+      heartbeatPeriod = period
     )
 
   // The response's messages, up to the first heartbeat that `until` accepts:
@@ -176,34 +176,43 @@ class EventFeedSpec
       }
     }
   }
-  it should "send heartbeats with the store's head" in {
+  it should "send a heartbeat with the store's head right after the opening" in {
     freshDatabase.use { postgres =>
-      withFastHeartbeats(postgres).use { app =>
+      // No shared heartbeat during the test: only the opening one can come
+      withHeartbeatsEvery(1.hour)(postgres).use { app =>
         for
           _ <- createCompany(app, "Clinic A")
           _ <- createCompany(app, "Clinic B")
           head <- app.eventStore.getHeadPosition().map(_.position)
-          messages <- messagesUntil(app)(_.head == head).timeout(10.seconds)
+          messages <- messagesUntil(app)(_ => true).timeout(5.seconds)
         yield
           head shouldBe 2L
-          heartbeatsIn(messages).last.head shouldBe head
+          messages.map(_._1) shouldBe List(
+            Some(StreamOpened.EventType),
+            Some(StreamHeartbeat.EventType)
+          )
+          heartbeatsIn(messages).map(_.head) shouldBe List(Some(head))
       }
     }
   }
 
-  it should "keep sending heartbeats while the feed is stalled" in {
+  // The fault holds the events before they reach the topic: a topic blocked
+  // by a slow stream is not tested here (the slow-client part, for later)
+  it should "keep sending heartbeats while the projection holds the events back" in {
     freshDatabase.use { postgres =>
-      withFastHeartbeats(postgres).use { app =>
+      withHeartbeatsEvery(100.millis)(postgres).use { app =>
         for
           _ <- app.faults.set(FaultInjection.none.copy(feedStalled = true))
-          stream <- opened(messagesUntil(app)(_.head >= 1L))
+          stream <- opened(messagesUntil(app)(_.head.exists(_ >= 1L)))
           _ <- createCompany(app, "Clinic A")
+          // Ends only if a heartbeat with the new head came in time
           messages <- stream.joinWithNever
         yield
-          // The heartbeat saw the event the feed holds back
-          heartbeatsIn(messages).last.head shouldBe 1L
+          messages.take(2).map(_._1) shouldBe List(
+            Some(StreamOpened.EventType),
+            Some(StreamHeartbeat.EventType)
+          )
           messages.map(_._1) should not contain None
-          messages.head._1 shouldBe Some(StreamOpened.EventType)
       }
     }
   }

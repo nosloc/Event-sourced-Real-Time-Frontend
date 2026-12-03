@@ -14,10 +14,11 @@ structure Cursor {
 }
 
 // Sent on each event stream at a fixed period, even when no event comes: the
-// browser knows the link is alive, and how far the store is
+// browser knows the link is alive, and how far the store is. It proves the
+// link, not the database: it is sent even when the head cannot be read
 structure Heartbeat {
-    // The store's head (its highest position) when the heartbeat was sent
-    @required
+    // The store's head (its highest position) when the heartbeat was sent;
+    // none when the server could not read it
     head: Long
 
     // The server's time when the heartbeat was sent
