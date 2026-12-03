@@ -61,8 +61,9 @@ object SyncCheckModel:
   def initial[K]: State[K] =
     State(Check.NotChecked, Phase.Idle, None, None)
 
-  // A read with no answer after this many ticks is given up (30 s at 2 s)
-  val MaxTicksInFlight = 15
+  // A read with no answer after this many ticks is given up (about 50 s: one
+  // tick per heartbeat)
+  val MaxTicksInFlight = 10
 
   // Differences in a row before a difference counts as real
   val ConfirmAfter = 2
@@ -87,8 +88,10 @@ object SyncCheckModel:
                   None
                 )
               case _ =>
+                // Nothing moved since the last match: still in sync, also
+                // after the stream left `UpToDate` for a while
                 if state.syncedAt.contains((head, key, local.version)) then
-                  (state.copy(head = Some(head)), None)
+                  (state.copy(check = Check.Synced, head = Some(head)), None)
                 else
                   (
                     state.copy(
