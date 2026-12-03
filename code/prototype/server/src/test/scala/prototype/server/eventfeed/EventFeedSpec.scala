@@ -2,13 +2,17 @@ package prototype.server.eventfeed
 
 import scala.concurrent.duration.*
 
-import cats.effect.{Fiber, IO}
+import cats.effect.{Fiber, IO, Resource}
 import cats.effect.testing.scalatest.AsyncIOSpec
 
 import prototype.api.*
 import prototype.server.App
+import prototype.server.config.FaultsConfig
+import prototype.server.faults.FaultInjection
 import prototype.server.support.{PostgresSuite, TestApp}
-import prototype.shared.StreamHeartbeat
+import prototype.shared.{StreamHeartbeat, StreamOpened}
+
+import persistent4s.postgres.PostgresConfig
 
 import org.http4s.{Method, Request, Uri}
 import org.scalatest.flatspec.AsyncFlatSpec
@@ -46,6 +50,57 @@ class EventFeedSpec
       .take(count.toLong)
       .compile
       .toList
+
+  // A heartbeat every 100 ms instead of every `StreamHeartbeat.Period`, and
+  // the faults on
+  private def withFastHeartbeats(
+      postgres: PostgresConfig
+  ): Resource[IO, App.Services] =
+    App.makeWithConfig(
+      TestApp.config(postgres).copy(faults = FaultsConfig(enabled = true)),
+      heartbeatPeriod = 100.millis
+    )
+
+  // The response's messages, up to the first heartbeat that `until` accepts:
+  // each one as its event type (none for a stored event) and its data
+  private def messagesUntil(app: App.Services)(
+      until: Heartbeat => Boolean
+  ): IO[List[(Option[String], String)]] =
+    app.routes.orNotFound
+      .run(streamRequest)
+      .flatMap(
+        _.body
+          .through(fs2.text.utf8.decode)
+          .through(fs2.text.lines)
+          .split(_.isEmpty)
+          .map(_.toList)
+          .filter(_.nonEmpty)
+          .map(lines =>
+            (
+              lines.collectFirst {
+                case line if line.startsWith("event: ") =>
+                  line.stripPrefix("event: ")
+              },
+              lines.collect {
+                case line if line.startsWith("data: ") =>
+                  line.stripPrefix("data: ")
+              }.mkString
+            )
+          )
+          .takeThrough((eventType, data) =>
+            !(eventType.contains(StreamHeartbeat.EventType) &&
+              Json.read[Heartbeat](Blob(data)).exists(until))
+          )
+          .compile
+          .toList
+      )
+
+  private def heartbeatsIn(
+      messages: List[(Option[String], String)]
+  ): List[Heartbeat] =
+    messages.collect { case (Some(StreamHeartbeat.EventType), data) =>
+      Json.read[Heartbeat](Blob(data)).toOption
+    }.flatten
 
   private val streamRequest: Request[IO] =
     Request[IO](Method.GET, Uri.unsafeFromString("/api/events/stream"))
@@ -118,6 +173,37 @@ class EventFeedSpec
           lines.filter(_.startsWith("id")) shouldBe empty
           message.cursor.position shouldBe 1L
           message.eventType shouldBe "CompanyCreated"
+      }
+    }
+  }
+  it should "send heartbeats with the store's head" in {
+    freshDatabase.use { postgres =>
+      withFastHeartbeats(postgres).use { app =>
+        for
+          _ <- createCompany(app, "Clinic A")
+          _ <- createCompany(app, "Clinic B")
+          head <- app.eventStore.getHeadPosition().map(_.position)
+          messages <- messagesUntil(app)(_.head == head).timeout(10.seconds)
+        yield
+          head shouldBe 2L
+          heartbeatsIn(messages).last.head shouldBe head
+      }
+    }
+  }
+
+  it should "keep sending heartbeats while the feed is stalled" in {
+    freshDatabase.use { postgres =>
+      withFastHeartbeats(postgres).use { app =>
+        for
+          _ <- app.faults.set(FaultInjection.none.copy(feedStalled = true))
+          stream <- opened(messagesUntil(app)(_.head >= 1L))
+          _ <- createCompany(app, "Clinic A")
+          messages <- stream.joinWithNever
+        yield
+          // The heartbeat saw the event the feed holds back
+          heartbeatsIn(messages).last.head shouldBe 1L
+          messages.map(_._1) should not contain None
+          messages.head._1 shouldBe Some(StreamOpened.EventType)
       }
     }
   }

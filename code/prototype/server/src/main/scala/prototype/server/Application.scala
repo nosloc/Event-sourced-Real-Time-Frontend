@@ -45,7 +45,7 @@ import prototype.server.faults.{
   SlowSnapshots
 }
 import prototype.server.sync.{Coverage, NewestLoad}
-import prototype.shared.Greeting
+import prototype.shared.{Greeting, StreamHeartbeat}
 import prototype.shared.events.PrototypeEvent
 
 import persistent4s.EventEnvelope
@@ -102,10 +102,14 @@ object App extends IOApp.Simple:
         .build
     yield server
 
+  /** @param heartbeatPeriod
+    *   the time between two heartbeats on the event streams (shorter in tests)
+    */
   def makeWithConfig(
       config: AppConfig,
       withSeed: Boolean = false,
-      withMonitoring: Boolean = false
+      withMonitoring: Boolean = false,
+      heartbeatPeriod: FiniteDuration = StreamHeartbeat.Period
   ): Resource[IO, Services] =
     for
       // Persistent4s
@@ -220,7 +224,8 @@ object App extends IOApp.Simple:
       eventFeed <- EventFeed.make(
         PrototypeEventCodec.eventCodec,
         publishedEvents,
-        events.eventStore
+        events.eventStore,
+        heartbeatPeriod
       )
       tokens <- Resource.eval(Ref.of[IO, Map[Token, TherapistId]](Map.empty))
       authServiceImpl = new AuthServiceImpl(tokens, therapistServiceImpl)

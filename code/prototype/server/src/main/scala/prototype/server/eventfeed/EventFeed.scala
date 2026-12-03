@@ -1,5 +1,7 @@
 package prototype.server.eventfeed
 
+import scala.concurrent.duration.FiniteDuration
+
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 
@@ -59,11 +61,15 @@ object EventFeed:
 
   /** The feed, with one reader of the store's head every heartbeat period for
     * all the streams. A failed read sends no heartbeat that period.
+    *
+    * @param period
+    *   the time between two heartbeats (shorter in tests)
     */
   def make(
       codec: EventCodec[PrototypeEvent],
       published: Topic[IO, EventEnvelope[PrototypeEvent]],
-      eventStore: EventStore[IO, PrototypeEvent]
+      eventStore: EventStore[IO, PrototypeEvent],
+      period: FiniteDuration = StreamHeartbeat.Period
   ): Resource[IO, EventFeed] =
     val readHeartbeat =
       (eventStore.currentRevision(EventFilter()), IO.realTimeInstant).mapN(
@@ -74,7 +80,7 @@ object EventFeed:
         .flatMap(SignallingRef.of[IO, Heartbeat])
         .toResource
       _ <- Stream
-        .awakeEvery[IO](StreamHeartbeat.Period)
+        .awakeEvery[IO](period)
         .evalMap(_ =>
           readHeartbeat
             .flatMap(latest.set)
