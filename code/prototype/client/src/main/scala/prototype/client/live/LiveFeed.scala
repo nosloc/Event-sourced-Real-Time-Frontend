@@ -126,7 +126,10 @@ final class LiveFeed:
           }
           .flatMapSwitch(delay => EventStream.delay(delay.toMillis.toInt))
           .foreach(_ => watchInputs.emit(StreamWatch.Input.WaitOver))
-      )
+      ),
+      // A wait reads `deliveredS` at any time, and a stopped signal keeps an
+      // old value: it runs for as long as the feed is mounted
+      deliveredS --> Observer.empty
     )
   end bind
 
