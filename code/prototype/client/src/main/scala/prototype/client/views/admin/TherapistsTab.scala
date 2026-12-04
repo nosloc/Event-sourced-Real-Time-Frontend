@@ -2,6 +2,7 @@ package prototype.client.views.admin
 
 import prototype.api.*
 import prototype.client.ErrorMessages
+import prototype.client.live.LiveData
 import prototype.client.views.components.{PopoverPicker, SearchBox}
 
 import com.raquo.laminar.api.L.*
@@ -18,7 +19,7 @@ object TherapistsTab:
       company.fold("…")(c => s"${c.name} (${c.address.city})")
 
   def apply(
-      therapistsS: Signal[Option[List[Therapist]]],
+      therapists: LiveData[List[Therapist]],
       errorS: Signal[Option[Throwable]],
       companiesS: Signal[List[Company]],
       showCreateTherapistModalVar: Var[Boolean]
@@ -30,7 +31,7 @@ object TherapistsTab:
 
     // The role filter first, then the table filters by the search text
     val rowsS: Signal[Option[List[TherapistRow]]] =
-      therapistsS
+      therapists.valueS
         .combineWith(roleFilterVar.signal, companiesS)
         .map { case (items, roleFilter, companyList) =>
           items.map(
@@ -77,7 +78,11 @@ object TherapistsTab:
           _.fold("Nothing here yet.")(_ => "No therapist has this role.")
         )
       ),
-      CreateTherapistModal(showCreateTherapistModalVar, companiesS),
+      CreateTherapistModal(
+        showCreateTherapistModalVar,
+        companiesS,
+        therapists.reached
+      ),
       DetailsModal[TherapistRow](
         selectedVar,
         "Therapist",

@@ -2,13 +2,14 @@ package prototype.client.views.admin
 
 import prototype.api.*
 import prototype.client.ErrorMessages
+import prototype.client.live.LiveData
 import prototype.client.views.components.SearchBox
 
 import com.raquo.laminar.api.L.*
 
 object CompaniesTab:
   def apply(
-      companies: Signal[Option[List[Company]]],
+      companies: LiveData[List[Company]],
       errorS: Signal[Option[Throwable]],
       showCreateCompanyModalVar: Var[Boolean]
   ): HtmlElement =
@@ -22,13 +23,16 @@ object CompaniesTab:
       ),
       AdminTable[Company](
         headers = List("Name", "Address"),
-        itemsS = companies,
+        itemsS = companies.valueS,
         cellsOf = c => List(c.name, addressText(c.address)),
         onSelect = c => selectedVar.set(Some(c)),
         searchS = searchVar.signal,
         errorS = errorS.map(_.map(ErrorMessages.errorToMessage))
       ),
-      CreateCompanyModal(showCreateCompanyModalVar),
+      CreateCompanyModal(
+        showCreateCompanyModalVar,
+        shown = companies.reached
+      ),
       DetailsModal[Company](
         selectedVar,
         "Company",

@@ -3,12 +3,13 @@ package prototype.client.views.admin
 import cats.effect.*
 
 import prototype.api.*
-import prototype.client.{
-  Api,
-  ErrorMessages
+import prototype.client.views.components.{
+  FormActions,
+  FormPhase,
+  FormRow,
+  PopoverPicker,
+  SaveFlow
 }
-import prototype.client.Api.ApiCall
-import prototype.client.views.components.{FormRow, PopoverPicker}
 
 import com.raquo.laminar.api.L.*
 
@@ -67,16 +68,20 @@ object TherapistForm:
   def roleName(role: Role): String =
     role.name.toLowerCase.replace("_", " ").capitalize
 
-  def apply[R](
+  def apply(
       initialState: TherapistFormState,
-      saveFunction: TherapistDraft => IO[R],
+      saveFunction: TherapistDraft => IO[Cursor],
+      shown: Cursor => Signal[Boolean],
       companyListS: Signal[List[Company]],
       onSuccess: () => Unit,
       onCancel: () => Unit
   ): HtmlElement =
 
-    val loadingVar: Var[Boolean] = Var(false)
-    val errorVar: Var[Option[String]] = Var(None)
+    val phaseVar: Var[FormPhase] = Var(FormPhase.Editing)
+    val saveErrorS: Signal[Option[String]] = phaseVar.signal.map {
+      case FormPhase.Error(msg) => Some(msg)
+      case _                    => None
+    }
     val stateVar: Var[TherapistFormState] = Var(initialState)
 
     def errorS(
@@ -88,23 +93,18 @@ object TherapistForm:
       onSubmit.preventDefault --> { _ =>
         stateVar.update(_.copy(showErrors = true))
       },
-      onSubmit.preventDefault.compose(
-        _.sample(stateVar.signal)
-          .map(_.toDraft)
-          .collect { case Some(draft) => draft }
-          .flatMapSwitch { draft =>
-            ApiCall.fromIOCallSimple(saveFunction(draft)).stateS
-          }
-      ) --> {
-        case Api.Loading =>
-          loadingVar.set(true)
-          errorVar.set(None)
-        case Api.Success(_) =>
-          loadingVar.set(false)
-          onSuccess()
-        case Api.Error(error) =>
-          loadingVar.set(false)
-          errorVar.set(Some(ErrorMessages.errorToMessage(error)))
+      onSubmit.preventDefault.compose(submits =>
+        SaveFlow(
+          submits
+            .sample(stateVar.signal)
+            .map(_.toDraft)
+            .collect { case Some(draft) => draft },
+          saveFunction(_).map(Some(_)),
+          shown
+        )
+      ) --> phaseVar.writer,
+      phaseVar.signal.changes.filter(_ == FormPhase.Done).mapToUnit --> { _ =>
+        onSuccess()
       },
       div(
         cls := "form__pair",
@@ -167,24 +167,11 @@ object TherapistForm:
         ),
         Val(None)
       ),
-      child.maybe <-- errorVar.signal.map(
+      child.maybe <-- saveErrorS.map(
         _.map(msg => div(cls := "banner banner--error", msg))
       ),
-      div(
-        cls := "form__actions",
-        button(
-          typ := "button", // "submit" is the default in HTML
-          cls := "btn",
-          "Cancel",
-          onClick --> { _ => onCancel() }
-        ),
-        button(
-          typ := "submit",
-          cls := "btn btn--primary",
-          "Create",
-          disabled <-- loadingVar.signal
-        )
-      )
+      FormActions.lateWarning(phaseVar.signal),
+      FormActions(phaseVar.signal, "Create", onCancel)
     )
   end apply
 end TherapistForm

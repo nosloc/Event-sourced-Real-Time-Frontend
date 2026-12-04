@@ -2,13 +2,14 @@ package prototype.client.views.admin
 
 import prototype.api.*
 import prototype.client.ErrorMessages
+import prototype.client.live.LiveData
 import prototype.client.views.components.SearchBox
 
 import com.raquo.laminar.api.L.*
 
 object PatientsTab:
   def apply(
-      patientsS: Signal[Option[List[Patient]]],
+      patients: LiveData[List[Patient]],
       errorS: Signal[Option[Throwable]],
       showCreatePatientModalVar: Var[Boolean]
   ): HtmlElement =
@@ -22,13 +23,13 @@ object PatientsTab:
       ),
       AdminTable[Patient](
         headers = List("Last name", "First name", "Date of birth"),
-        itemsS = patientsS,
+        itemsS = patients.valueS,
         cellsOf = p => List(p.lastName, p.firstName, p.dateOfBirth.toString),
         onSelect = p => selectedVar.set(Some(p)),
         searchS = searchVar.signal,
         errorS = errorS.map(_.map(ErrorMessages.errorToMessage))
       ),
-      CreatePatientModal(showCreatePatientModalVar),
+      CreatePatientModal(showCreatePatientModalVar, patients.reached),
       DetailsModal[Patient](
         selectedVar,
         "Patient",

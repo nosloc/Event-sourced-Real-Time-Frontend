@@ -73,19 +73,23 @@ object AdminView:
       child <-- sectionVar.signal.map {
         case Section.Companies =>
           CompaniesTab(
-            companies.valueS,
+            companies,
             companies.errorS,
             showCreateCompanyVar
           )
         case Section.Therapists =>
           TherapistsTab(
-            therapists.valueS,
+            therapists,
             therapists.errorS,
             companies.valueS.map(_.getOrElse(Nil)),
             showCreateTherapistVar
           )
         case Section.Patients =>
-          PatientsTab(patients.valueS, patients.errorS, showCreatePatientVar)
+          PatientsTab(
+            patients,
+            patients.errorS,
+            showCreatePatientVar
+          )
       }
     )
   end apply

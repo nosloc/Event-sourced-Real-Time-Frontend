@@ -10,7 +10,8 @@ import com.raquo.laminar.api.L.*
 object CreateTherapistModal:
   def apply(
       showCreateTherapistModalVar: Var[Boolean],
-      companies: Signal[List[Company]]
+      companies: Signal[List[Company]],
+      shown: Cursor => Signal[Boolean]
   ): Mod[HtmlElement] =
     child.maybe <-- showCreateTherapistModalVar.signal.map(isOpen =>
       Option.when(isOpen) {
@@ -22,13 +23,16 @@ object CreateTherapistModal:
           TherapistForm(
             initialState = TherapistFormState(),
             saveFunction = draft =>
-              Api.therapists.createTherapist(
-                draft.firstName,
-                draft.lastName,
-                draft.therapistId,
-                draft.companyId,
-                draft.role
-              ),
+              Api.therapists
+                .createTherapist(
+                  draft.firstName,
+                  draft.lastName,
+                  draft.therapistId,
+                  draft.companyId,
+                  draft.role
+                )
+                .map(_.cursor),
+            shown = shown,
             companyListS = companies,
             onSuccess = () => {
               showCreateTherapistModalVar.set(false)

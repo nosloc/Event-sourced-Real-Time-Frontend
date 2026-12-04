@@ -2,13 +2,13 @@ package prototype.client.views.admin
 
 import cats.effect.*
 
-import prototype.api.Address
-import prototype.client.{
-  Api,
-  ErrorMessages
+import prototype.api.{Address, Cursor}
+import prototype.client.views.components.{
+  FormActions,
+  FormPhase,
+  FormRow,
+  SaveFlow
 }
-import prototype.client.Api.ApiCall
-import prototype.client.views.components.FormRow
 
 import com.raquo.laminar.api.L.*
 
@@ -49,38 +49,37 @@ object CompanyForm:
     ): Option[String] =
       error(this).filter(_ => showErrors)
 
-  def apply[R](
+  def apply(
       initialState: CompanyFormState,
-      saveFunction: CompanyDraft => IO[R],
+      saveFunction: CompanyDraft => IO[Cursor],
+      shown: Cursor => Signal[Boolean],
       onSuccess: () => Unit,
       onCancel: () => Unit
   ): HtmlElement =
 
-    val loadingVar: Var[Boolean] = Var(false)
-    val errorVar: Var[Option[String]] = Var(None)
+    val phaseVar: Var[FormPhase] = Var(FormPhase.Editing)
+    val errorS: Signal[Option[String]] = phaseVar.signal.map {
+      case FormPhase.Error(msg) => Some(msg)
+      case _                    => None
+    }
     val stateVar: Var[CompanyFormState] = Var(initialState)
 
     form(
       onSubmit.preventDefault --> { _ =>
         stateVar.update(_.copy(showErrors = true))
       },
-      onSubmit.preventDefault.compose(
-        _.sample(stateVar.signal)
-          .map(_.toDraft)
-          .collect { case Some(draft) => draft }
-          .flatMapSwitch { draft =>
-            ApiCall.fromIOCallSimple(saveFunction(draft)).stateS
-          }
-      ) --> {
-        case Api.Loading =>
-          loadingVar.set(true)
-          errorVar.set(None)
-        case Api.Success(_) =>
-          loadingVar.set(false)
-          onSuccess()
-        case Api.Error(error) =>
-          loadingVar.set(false)
-          errorVar.set(Some(ErrorMessages.errorToMessage(error)))
+      onSubmit.preventDefault.compose(submits =>
+        SaveFlow(
+          submits
+            .sample(stateVar.signal)
+            .map(_.toDraft)
+            .collect { case Some(draft) => draft },
+          saveFunction(_).map(Some(_)),
+          shown
+        )
+      ) --> phaseVar.writer,
+      phaseVar.signal.changes.filter(_ == FormPhase.Done).mapToUnit --> { _ =>
+        onSuccess()
       },
       renderRow(
         "Name",
@@ -124,24 +123,11 @@ object CompanyForm:
           _.stateError
         )
       ),
-      child.maybe <-- errorVar.signal.map(
+      child.maybe <-- errorS.map(
         _.map(msg => div(cls := "banner banner--error", msg))
       ),
-      div(
-        cls := "form__actions",
-        button(
-          typ := "button", // "submit" is the default in HTML
-          cls := "btn",
-          "Cancel",
-          onClick --> { _ => onCancel() }
-        ),
-        button(
-          typ := "submit",
-          cls := "btn btn--primary",
-          "Create",
-          disabled <-- loadingVar.signal
-        )
-      )
+      FormActions.lateWarning(phaseVar.signal),
+      FormActions(phaseVar.signal, "Create", onCancel)
     )
   end apply
 
