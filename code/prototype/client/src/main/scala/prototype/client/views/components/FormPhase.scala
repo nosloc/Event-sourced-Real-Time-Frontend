@@ -12,7 +12,8 @@ enum FormPhase:
   /** Saved: waiting for the page to show the change */
   case WaitingToShow
 
-  /** Saved, but the page has not shown the change after `SavedState`'s delay */
+  /** Saved, but the page has not shown the change after `SaveFlow.lateTimeout`
+    */
   case Late
 
   /** The server refused or failed: the message to show */

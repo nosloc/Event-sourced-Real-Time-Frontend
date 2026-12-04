@@ -5,14 +5,13 @@ import scala.scalajs.js.Date
 import cats.effect.*
 
 import prototype.api.*
-import prototype.client.{Api, ErrorMessages}
-import prototype.client.Api.ApiCall
 import prototype.client.views.components.{
+  FormActions,
   FormPhase,
   FormRow,
   PopoverMultiPicker,
   PopoverPicker,
-  SavedState
+  SaveFlow
 }
 
 import com.raquo.laminar.api.L.*
@@ -95,41 +94,24 @@ object AppointmentForm:
       onSubmit.preventDefault --> { _ =>
         stateVar.update(_.copy(showErrors = true))
       },
-      onSubmit.preventDefault.compose(
-        _.sample(
-          stateVar.signal
-        ).map(s =>
-          s.toTimeRange.map(range =>
-            AppointmentDraft(
-              range,
-              s.appointmentType,
-              s.therapistIds,
-              s.patientIds
-            )
-          )
-        ).collect { case Some(draft) => draft }
-          // The whole save as phases: each submit replaces the previous save
-          .flatMapSwitch(draft =>
-            ApiCall
-              .fromIOCallSimple(
-                saveFunction(draft)
+      onSubmit.preventDefault.compose(submits =>
+        SaveFlow(
+          submits
+            .sample(stateVar.signal)
+            .map(s =>
+              s.toTimeRange.map(range =>
+                AppointmentDraft(
+                  range,
+                  s.appointmentType,
+                  s.therapistIds,
+                  s.patientIds
+                )
               )
-              .stateS
-              .flatMapSwitch {
-                case Api.Loading      => Signal.fromValue(FormPhase.Sending)
-                case Api.Error(error) =>
-                  Signal.fromValue(
-                    FormPhase.Error(ErrorMessages.errorToMessage(error))
-                  )
-                case Api.Success(None) => Signal.fromValue(FormPhase.Done)
-                case Api.Success(Some(cursor)) =>
-                  SavedState.saveStatus(shown(cursor)).map {
-                    case SavedState.State.Shown   => FormPhase.Done
-                    case SavedState.State.Late    => FormPhase.Late
-                    case SavedState.State.Waiting => FormPhase.WaitingToShow
-                  }
-              }
-          )
+            )
+            .collect { case Some(draft) => draft },
+          saveFunction,
+          shown
+        )
       ) --> phaseVar.writer,
       phaseVar.signal.changes.filter(_ == FormPhase.Done).mapToUnit --> { _ =>
         onSuccess()
@@ -228,43 +210,8 @@ object AppointmentForm:
           )
         else None
       ),
-      child.maybe <-- phaseVar.signal.map {
-        case FormPhase.Late =>
-          Some(
-            div(
-              cls := "banner banner--warning",
-              "Saved. It may take a moment to appear."
-            )
-          )
-        case _ => None
-      },
-      div(
-        cls := "form__actions",
-        button(
-          typ := "button", // "submit" is the default in HTML
-          cls := "btn",
-          child.text <-- phaseVar.signal.map {
-            case FormPhase.Editing | FormPhase.Error(_) => "Cancel"
-            case _                                      => "Close"
-          },
-          disabled <-- phaseVar.signal.map(_ == FormPhase.WaitingToShow),
-          onClick --> { _ => onCancel() }
-        ),
-        button(
-          typ := "submit",
-          cls := "btn btn--primary",
-          child.text <-- phaseVar.signal.map {
-            case FormPhase.Editing | FormPhase.Error(_) => submitLabel
-            case FormPhase.Late                         => "Saved"
-            case _                                      => "Saving..."
-          },
-          disabled <-- phaseVar.signal.map {
-            case FormPhase.Editing | FormPhase.Error(_) => false
-            case _                                      =>
-              true
-          }
-        )
-      )
+      FormActions.lateWarning(phaseVar.signal),
+      FormActions(phaseVar.signal, submitLabel, onCancel)
     )
   end apply
 
