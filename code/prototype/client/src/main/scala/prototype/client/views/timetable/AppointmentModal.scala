@@ -1,10 +1,7 @@
 package prototype.client.views.timetable
 
 import prototype.api.*
-import prototype.client.{
-  Api,
-  ErrorMessages
-}
+import prototype.client.{Api, ErrorMessages}
 import prototype.client.Api.ApiCall
 import prototype.client.views.components.Modal
 import prototype.client.views.timetable.AppointmentForm.AppointmentFormState
@@ -16,7 +13,8 @@ object AppointmentModal:
       selectedAppointmentIdVar: Var[Option[AppointmentId]],
       selectedAppointmentS: Signal[Option[Appointment]],
       therapistListS: Signal[List[Therapist]],
-      patientListS: Signal[List[Patient]]
+      patientListS: Signal[List[Patient]],
+      shown: Cursor => Signal[Boolean]
   ): Mod[HtmlElement] =
     child.maybe <-- selectedAppointmentS
       .split(_.appointmentId) { (apptId, _, apptS) =>
@@ -79,6 +77,7 @@ object AppointmentModal:
                   renderEditForm(
                     editingVar,
                     appt,
+                    shown,
                     therapistListS,
                     patientListS,
                     // Only what the form edits: a prestation added
@@ -261,6 +260,7 @@ object AppointmentModal:
   private def renderEditForm(
       editingVar: Var[Boolean],
       appt: Appointment,
+      shown: Cursor => Signal[Boolean],
       therapistListS: Signal[List[Therapist]],
       patientListS: Signal[List[Patient]],
       changesHappenedS: Signal[Boolean]
@@ -275,16 +275,19 @@ object AppointmentModal:
         patientIds = appt.patientIds
       ),
       saveFunction = draft =>
-        Api.appointments.updateAppointment(
-          appt.appointmentId,
-          draft.appointmentType,
-          draft.therapistIds,
-          draft.patientIds,
-          draft.timeRange
-        ),
+        Api.appointments
+          .updateAppointment(
+            appt.appointmentId,
+            draft.appointmentType,
+            draft.therapistIds,
+            draft.patientIds,
+            draft.timeRange
+          )
+          .map(_.cursor),
       onSuccess = () => {
         editingVar.set(false)
       },
+      shown = shown,
       onCancel = () => editingVar.set(false),
       submitLabel = "Submit",
       therapistListS = therapistListS,

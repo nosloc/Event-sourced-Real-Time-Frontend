@@ -5,15 +5,14 @@ import scala.scalajs.js.Date
 import cats.effect.*
 
 import prototype.api.*
-import prototype.client.{
-  Api,
-  ErrorMessages
-}
+import prototype.client.{Api, ErrorMessages}
 import prototype.client.Api.ApiCall
 import prototype.client.views.components.{
+  FormPhase,
   FormRow,
   PopoverMultiPicker,
-  PopoverPicker
+  PopoverPicker,
+  SavedState
 }
 
 import com.raquo.laminar.api.L.*
@@ -73,9 +72,10 @@ object AppointmentForm:
     ): Option[String] =
       error(this).filter(_ => showErrors)
 
-  def apply[R](
+  def apply(
       initialState: AppointmentFormState,
-      saveFunction: AppointmentDraft => IO[R],
+      saveFunction: AppointmentDraft => IO[Option[Cursor]],
+      shown: Cursor => Signal[Boolean],
       therapistListS: Signal[List[Therapist]],
       patientListS: Signal[List[Patient]],
       onSuccess: () => Unit,
@@ -84,9 +84,12 @@ object AppointmentForm:
       changesHappenedS: Signal[Boolean] = Signal.fromValue(false)
   ): HtmlElement =
 
-    val loadingVar: Var[Boolean] = Var(false)
-    val errorVar: Var[Option[String]] = Var(None)
+    val phaseVar: Var[FormPhase] = Var(FormPhase.Editing)
     val stateVar: Var[AppointmentFormState] = Var(initialState)
+    val errorS = phaseVar.signal.map {
+      case FormPhase.Error(msg) => Some(msg)
+      case _                    => None
+    }
 
     form(
       onSubmit.preventDefault --> { _ =>
@@ -105,23 +108,31 @@ object AppointmentForm:
             )
           )
         ).collect { case Some(draft) => draft }
-          .flatMapSwitch { draft =>
+          // The whole save as phases: each submit replaces the previous save
+          .flatMapSwitch(draft =>
             ApiCall
               .fromIOCallSimple(
                 saveFunction(draft)
               )
               .stateS
-          }
-      ) --> {
-        case Api.Loading =>
-          loadingVar.set(true)
-          errorVar.set(None)
-        case Api.Success(_) =>
-          loadingVar.set(false)
-          onSuccess()
-        case Api.Error(error) =>
-          loadingVar.set(false)
-          errorVar.set(Some(ErrorMessages.errorToMessage(error)))
+              .flatMapSwitch {
+                case Api.Loading      => Signal.fromValue(FormPhase.Sending)
+                case Api.Error(error) =>
+                  Signal.fromValue(
+                    FormPhase.Error(ErrorMessages.errorToMessage(error))
+                  )
+                case Api.Success(None) => Signal.fromValue(FormPhase.Done)
+                case Api.Success(Some(cursor)) =>
+                  SavedState.saveStatus(shown(cursor)).map {
+                    case SavedState.State.Shown   => FormPhase.Done
+                    case SavedState.State.Late    => FormPhase.Late
+                    case SavedState.State.Waiting => FormPhase.WaitingToShow
+                  }
+              }
+          )
+      ) --> phaseVar.writer,
+      phaseVar.signal.changes.filter(_ == FormPhase.Done).mapToUnit --> { _ =>
+        onSuccess()
       },
       renderRow(
         "Date",
@@ -204,7 +215,7 @@ object AppointmentForm:
         },
         fallbackLabel = _.value.toString
       ),
-      child.maybe <-- errorVar.signal.map(
+      child.maybe <-- errorS.map(
         _.map(msg => div(cls := "banner banner--error", msg))
       ),
       child.maybe <-- changesHappenedS.map(changed =>
@@ -217,19 +228,41 @@ object AppointmentForm:
           )
         else None
       ),
+      child.maybe <-- phaseVar.signal.map {
+        case FormPhase.Late =>
+          Some(
+            div(
+              cls := "banner banner--warning",
+              "Saved. It may take a moment to appear."
+            )
+          )
+        case _ => None
+      },
       div(
         cls := "form__actions",
         button(
           typ := "button", // "submit" is the default in HTML
           cls := "btn",
-          "Cancel",
+          child.text <-- phaseVar.signal.map {
+            case FormPhase.Editing | FormPhase.Error(_) => "Cancel"
+            case _                                      => "Close"
+          },
+          disabled <-- phaseVar.signal.map(_ == FormPhase.WaitingToShow),
           onClick --> { _ => onCancel() }
         ),
         button(
           typ := "submit",
           cls := "btn btn--primary",
-          submitLabel,
-          disabled <-- loadingVar.signal
+          child.text <-- phaseVar.signal.map {
+            case FormPhase.Editing | FormPhase.Error(_) => submitLabel
+            case FormPhase.Late                         => "Saved"
+            case _                                      => "Saving..."
+          },
+          disabled <-- phaseVar.signal.map {
+            case FormPhase.Editing | FormPhase.Error(_) => false
+            case _                                      =>
+              true
+          }
         )
       )
     )

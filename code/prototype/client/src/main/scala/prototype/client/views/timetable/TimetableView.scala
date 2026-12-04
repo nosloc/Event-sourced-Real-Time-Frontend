@@ -126,14 +126,16 @@ object TimetableView:
         selectedAppointmentIdVar,
         selectedAppointmentS,
         therapistsVar.successS.map(_.getOrElse(Nil)),
-        patientsVar.successS.map(_.getOrElse(Nil))
+        patientsVar.successS.map(_.getOrElse(Nil)),
+        allAppointments.reached(_)
       ),
       CreateAppointmentModal(
         today,
         username,
         showCreateAppointmentModalVar,
         therapistsVar.successS.map(_.getOrElse(Nil)),
-        patientsVar.successS.map(_.getOrElse(Nil))
+        patientsVar.successS.map(_.getOrElse(Nil)),
+        allAppointments.reached(_)
       )
     )
   end apply

@@ -15,7 +15,8 @@ object CreateAppointmentModal:
       username: String,
       showCreateAppointmentModalVar: Var[Boolean],
       therapistListS: Signal[List[Therapist]],
-      patientListS: Signal[List[Patient]]
+      patientListS: Signal[List[Patient]],
+      shown: Cursor => Signal[Boolean]
   ): Mod[HtmlElement] =
     child.maybe <-- showCreateAppointmentModalVar.signal.map(isOpen =>
       Option.when(isOpen) {
@@ -35,12 +36,15 @@ object CreateAppointmentModal:
           AppointmentForm(
             initialState = initialState,
             saveFunction = draft =>
-              Api.appointments.createAppointment(
-                draft.therapistIds,
-                draft.patientIds,
-                draft.appointmentType,
-                draft.timeRange
-              ),
+              Api.appointments
+                .createAppointment(
+                  draft.therapistIds,
+                  draft.patientIds,
+                  draft.appointmentType,
+                  draft.timeRange
+                )
+                .map(res => Some(res.cursor)),
+            shown = shown,
             onSuccess = () => {
               showCreateAppointmentModalVar.set(false)
             },
