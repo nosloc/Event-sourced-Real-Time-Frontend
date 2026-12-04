@@ -8,15 +8,13 @@ import com.raquo.laminar.api.L.*
 object FormActions:
 
   /** Shown once a saved change is late: not an error, the save succeeded */
-  def lateWarning(phaseS: Signal[FormPhase]): Mod[HtmlElement] =
+  def lateWarning(
+      phaseS: Signal[FormPhase],
+      message: String = "Saved. It may take a moment to appear."
+  ): Mod[HtmlElement] =
     child.maybe <-- phaseS.map {
       case FormPhase.Late =>
-        Some(
-          div(
-            cls := "banner banner--warning",
-            "Saved. It may take a moment to appear."
-          )
-        )
+        Some(div(cls := "banner banner--warning", message))
       case _ => None
     }
 

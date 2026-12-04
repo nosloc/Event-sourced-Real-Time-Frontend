@@ -1,9 +1,13 @@
 package prototype.client.views.timetable
 
 import prototype.api.*
-import prototype.client.{Api, ErrorMessages}
-import prototype.client.Api.ApiCall
-import prototype.client.views.components.Modal
+import prototype.client.Api
+import prototype.client.views.components.{
+  FormActions,
+  FormPhase,
+  Modal,
+  SaveFlow
+}
 import prototype.client.views.timetable.AppointmentForm.AppointmentFormState
 
 import com.raquo.laminar.api.L.*
@@ -65,7 +69,8 @@ object AppointmentModal:
                   editingVar,
                   showPrestationsVar,
                   therapistListS,
-                  patientListS
+                  patientListS,
+                  shown
                 )
               )
             },
@@ -112,7 +117,8 @@ object AppointmentModal:
       editingVar: Var[Boolean],
       showPrestationsVar: Var[Boolean],
       therapistListS: Signal[List[Therapist]],
-      patientListS: Signal[List[Patient]]
+      patientListS: Signal[List[Patient]],
+      shown: Cursor => Signal[Boolean]
   ): HtmlElement =
     div(
       appointmentDetailsRow(
@@ -166,7 +172,8 @@ object AppointmentModal:
       renderModalActions(
         apptId,
         editingVar,
-        showPrestationsVar
+        showPrestationsVar,
+        shown
       )
     )
   end renderRows
@@ -202,58 +209,63 @@ object AppointmentModal:
     )
   end appointmentDetailsListRow
 
+  // The modal closes by itself once the deletion shows: the selected
+  // appointment is read from the source (see TimetableView)
   private def renderModalActions(
       appointmentId: AppointmentId,
       editingVar: Var[Boolean],
-      prestationsVar: Var[Boolean]
+      prestationsVar: Var[Boolean],
+      shown: Cursor => Signal[Boolean]
   ): HtmlElement =
-    val loadingVar: Var[Boolean] = Var(false)
-    val errorVar: Var[Option[String]] = Var(None)
-    val deletionHappening: Var[Boolean] = Var(false)
+    val phaseVar: Var[FormPhase] = Var(FormPhase.Editing)
+    val idleS: Signal[Boolean] = phaseVar.signal.map {
+      case FormPhase.Editing | FormPhase.Error(_) => true
+      case _                                      => false
+    }
+    val errorS: Signal[Option[String]] = phaseVar.signal.map {
+      case FormPhase.Error(msg) => Some(msg)
+      case _                    => None
+    }
 
     div(
       cls := "modal__actions",
-      child.maybe <-- errorVar.signal.map(
+      child.maybe <-- errorS.map(
         _.map(msg => div(cls := "banner banner--error", msg))
+      ),
+      FormActions.lateWarning(
+        phaseVar.signal,
+        "Deleted. It may take a moment to disappear."
       ),
       button(
         cls := "btn",
         "Prestations",
         onClick --> { _ => prestationsVar.set(true) },
-        disabled <-- deletionHappening.signal
+        disabled <-- idleS.map(!_)
       ),
       button(
         cls := "btn",
         "Edit",
         onClick --> { _ => editingVar.set(true) },
-        disabled <-- deletionHappening.signal
+        disabled <-- idleS.map(!_)
       ),
       button(
         cls := "btn",
-        "Delete",
-        onClick.flatMap(_ =>
-          ApiCall
-            .fromIOCallSimple(
-              Api.appointments.deleteAppointment(appointmentId)
-            )
-            .stateS
-        )
-          --> {
-            case Api.Loading =>
-              loadingVar.set(true)
-              errorVar.set(None)
-            case Api.Success(_) =>
-              loadingVar.set(true)
-              deletionHappening.set(true)
-            case Api.Error(error) =>
-              loadingVar.set(false)
-              errorVar.set(
-                Some(ErrorMessages.errorToMessage(error))
-              )
-          },
-        disabled <-- loadingVar.signal
-          .combineWith(deletionHappening.signal)
-          .map(_ || _)
+        child.text <-- phaseVar.signal.map {
+          case FormPhase.Editing | FormPhase.Error(_) => "Delete"
+          case FormPhase.Late                         => "Deleted"
+          case _                                      => "Deleting..."
+        },
+        onClick.compose(clicks =>
+          SaveFlow(
+            clicks.mapToUnit,
+            _ =>
+              Api.appointments
+                .deleteAppointment(appointmentId)
+                .map(res => Some(res.cursor)),
+            shown
+          )
+        ) --> phaseVar.writer,
+        disabled <-- idleS.map(!_)
       )
     )
   end renderModalActions
