@@ -18,7 +18,8 @@ import com.raquo.laminar.api.L.*
   *
   * Live values compose like signals (`map`, `combineWith`,
   * `withCurrentValueOf`): a value computed from others is present once they all
-  * are, loading while any of them loads, and shows the first of their errors.
+  * are, loading while any of them loads, shows the first of their errors, and
+  * goes as far as the least advanced of them (the lowest cursor).
   *
   * A is the type of the value.
   */
@@ -51,10 +52,14 @@ trait LiveData[A]:
   def keepLoaded: Mod[HtmlElement] =
     valueS --> Observer.empty
 
+  /** Every event up to this cursor is in the value shown. A lower bound: it can
+    * go down (a stream closing, a load starting).
+    */
   def cursorS: Signal[Cursor]
 
+  /** Whether the value shows a write (its cursor). Can go back to false. */
   def reached(cursor: Cursor): Signal[Boolean] =
-    cursorS.map(_ >= cursor)
+    cursorS.map(_ >= cursor).distinct
 
   // The members of the values built below are vals, not defs: each reader then
   // shares one signal, so `f` runs once per change, not once per reader
@@ -69,7 +74,8 @@ trait LiveData[A]:
       val cursorS: Signal[Cursor] = self.cursorS
 
   /** Two live values combined by `f`, recomputed when either changes: present
-    * once both are, loading while either loads, this one's error first.
+    * once both are, loading while either loads, this one's error first, the
+    * lower of the two cursors.
     */
   final def combineWithFn[B, C](that: LiveData[B])(
       f: (A, B) => C
