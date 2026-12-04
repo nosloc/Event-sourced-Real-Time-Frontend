@@ -60,7 +60,6 @@ object AppointmentModal:
             child.maybe <-- showNormalRowsS.map {
               Option.when(_)(
                 renderRows(
-                  selectedAppointmentIdVar,
                   apptId,
                   apptS,
                   editingVar,
@@ -108,7 +107,6 @@ object AppointmentModal:
     (appt.timeRange, appt.appointmentType, appt.therapistIds, appt.patientIds)
 
   private def renderRows(
-      selectedAppointmentIdVar: Var[Option[AppointmentId]],
       apptId: AppointmentId,
       apptS: Signal[Appointment],
       editingVar: Var[Boolean],
@@ -167,7 +165,6 @@ object AppointmentModal:
       ),
       renderModalActions(
         apptId,
-        selectedAppointmentIdVar,
         editingVar,
         showPrestationsVar
       )
@@ -207,12 +204,12 @@ object AppointmentModal:
 
   private def renderModalActions(
       appointmentId: AppointmentId,
-      selectedAppointmentIdVar: Var[Option[AppointmentId]],
       editingVar: Var[Boolean],
       prestationsVar: Var[Boolean]
   ): HtmlElement =
     val loadingVar: Var[Boolean] = Var(false)
     val errorVar: Var[Option[String]] = Var(None)
+    val deletionHappening: Var[Boolean] = Var(false)
 
     div(
       cls := "modal__actions",
@@ -222,12 +219,14 @@ object AppointmentModal:
       button(
         cls := "btn",
         "Prestations",
-        onClick --> { _ => prestationsVar.set(true) }
+        onClick --> { _ => prestationsVar.set(true) },
+        disabled <-- deletionHappening.signal
       ),
       button(
         cls := "btn",
         "Edit",
-        onClick --> { _ => editingVar.set(true) }
+        onClick --> { _ => editingVar.set(true) },
+        disabled <-- deletionHappening.signal
       ),
       button(
         cls := "btn",
@@ -244,8 +243,8 @@ object AppointmentModal:
               loadingVar.set(true)
               errorVar.set(None)
             case Api.Success(_) =>
-              loadingVar.set(false)
-              selectedAppointmentIdVar.set(None)
+              loadingVar.set(true)
+              deletionHappening.set(true)
             case Api.Error(error) =>
               loadingVar.set(false)
               errorVar.set(
@@ -253,6 +252,8 @@ object AppointmentModal:
               )
           },
         disabled <-- loadingVar.signal
+          .combineWith(deletionHappening.signal)
+          .map(_ || _)
       )
     )
   end renderModalActions
