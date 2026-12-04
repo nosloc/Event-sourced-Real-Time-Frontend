@@ -1,5 +1,7 @@
 package prototype.client.live
 
+import scala.math.Ordering.Implicits.infixOrderingOps
+
 import cats.effect.IO
 import cats.effect.std.Random
 
@@ -7,6 +9,7 @@ import prototype.api.{Cursor, EventMessage, NotYetCovered}
 import prototype.client.Api
 import prototype.client.live.LiveFeed.FeedMessage
 import prototype.client.live.RefreshModel.{Input, Outcome}
+import prototype.shared.Cursors.given
 
 import com.raquo.laminar.api.L.*
 
@@ -160,9 +163,9 @@ final class RefreshedLiveData[K, A](
   override val errorS: Signal[Option[Throwable]] = stateS.map(_.error)
 
   /** Compared with a new read once no reload runs: see `SyncCheck`. The
-    * source's version is the position of the value shown (compared for
-    * equality only, and positions are unique). The read asks the server to
-    * cover the last event received, so that it is never compared stale.
+    * source's version is the position of the value shown (compared for equality
+    * only, and positions are unique). The read asks the server to cover the
+    * last event received, so that it is never compared stale.
     */
   override val syncS: Signal[SyncStatus] =
     SyncCheck(
@@ -183,16 +186,27 @@ final class RefreshedLiveData[K, A](
       same
     )
 
+  // As in `ReplayedLiveData`: idle (no refresh in flight) means up to date
+  override val cursorS: Signal[Cursor] =
+    stateS.combineWithFn(feed.deliveredS)((state, delivered) =>
+      // Given up or failed: the value misses an event, so it is behind
+      val upToDate =
+        state.value.isDefined && !state.loading &&
+          state.phase == RefreshModel.Phase.Idle &&
+          state.givenUpOn.isEmpty && state.error.isEmpty
+      if upToDate then state.cursor max delivered else state.cursor
+    )
+
   // The event an outcome belongs to in the trace (by its position): the one
   // that launched the load or was batched, the highest one batched for a
   // pending load; None for an answer alone and for a load with no event
   // behind it
   private def eventBehind(outcome: Outcome[K, A]): Option[Long] =
     outcome match
-      case Outcome.Load(_, cursor, _)                 => Some(cursor.position)
-      case Outcome.Batched(cursor, _)                 => Some(cursor.position)
-      case Outcome.AnswerAndLaunchPending(_, load)    => Some(load.cursor.position)
-      case Outcome.Retry(_, after, _, _, _)           => Some(after.position)
-      case Outcome.ErrorAndLaunchPending(_, load)     => Some(load.cursor.position)
-      case Outcome.InitialLoad(_, _, _)               => None
+      case Outcome.Load(_, cursor, _)              => Some(cursor.position)
+      case Outcome.Batched(cursor, _)              => Some(cursor.position)
+      case Outcome.AnswerAndLaunchPending(_, load) => Some(load.cursor.position)
+      case Outcome.Retry(_, after, _, _, _)        => Some(after.position)
+      case Outcome.ErrorAndLaunchPending(_, load)  => Some(load.cursor.position)
+      case Outcome.InitialLoad(_, _, _)            => None
       case Outcome.Answer(_, _, _) | Outcome.Error(_) => None

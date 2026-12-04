@@ -4,7 +4,7 @@ import scala.math.Ordering.Implicits.infixOrderingOps
 
 import cats.effect.IO
 
-import prototype.api.{CatchUp, EventMessage}
+import prototype.api.{CatchUp, Cursor, EventMessage}
 import prototype.client.Api
 import prototype.client.live.LiveFeed.FeedMessage
 import prototype.client.live.LiveModel.Input
@@ -95,7 +95,7 @@ final class ReplayedLiveData[K, A, E](
               TraceStep.Kind.Folded(name, applied),
               cursor.position
             )
-          case Input.Closed => ()
+          case Input.Closed     => ()
           case Input.Started(k) =>
             feed.tracer.record(
               TraceStep.Kind.SnapshotRequested(name, s"$name for $k")
@@ -148,10 +148,22 @@ final class ReplayedLiveData[K, A, E](
   override val loadingS: Signal[Boolean] = stateS.map(_.loading)
   override val errorS: Signal[Option[Throwable]] = stateS.map(_.error)
 
+  /** Every event up to it is in the value shown. While the source keeps up (a
+    * value shown, no load, not behind), each event delivered was applied or is
+    * of a type it does not handle: it is then the last event delivered.
+    * Otherwise it is the value's own cursor (a load, a closed stream).
+    */
+  override val cursorS: Signal[Cursor] =
+    stateS.combineWithFn(feed.deliveredS)((state, delivered) =>
+      if state.value.isDefined && !state.loading && state.applyIncomingEvent
+      then state.cursor max delivered
+      else state.cursor
+    )
+
   /** Compared with a new read of the snapshot, by `same`: see `SyncCheck`. The
     * read folds its catch-up the same way as a load, so both sides are compared
-    * at the same moment. The source's version is the position of the last
-    * event applied (compared for equality only, and positions are unique).
+    * at the same moment. The source's version is the position of the last event
+    * applied (compared for equality only, and positions are unique).
     */
   override val syncS: Signal[SyncStatus] =
     SyncCheck(

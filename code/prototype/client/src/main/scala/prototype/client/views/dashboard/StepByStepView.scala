@@ -1,5 +1,6 @@
 package prototype.client.views.dashboard
 
+import prototype.api.Cursor
 import prototype.client.live.{LiveData, Stepper, SyncStatus, TraceStep, Tracer}
 import prototype.client.views.components.PopoverPicker
 import prototype.client.views.components.PopoverPicker.Item
@@ -98,6 +99,8 @@ final class StepByStepView[S <: Stepper[S, A], A](
     val loadingS: Signal[Boolean] = Val(false)
     // The real one's: the held value is behind it on purpose
     val syncS: Signal[SyncStatus] = live.syncS
+    // The real one's too: a write counts as shown before its step is
+    val cursorS: Signal[Cursor] = live.cursorS
 
   override def panel: HtmlElement =
     div(

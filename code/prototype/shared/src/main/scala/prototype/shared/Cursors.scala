@@ -9,6 +9,12 @@ object Cursors:
     */
   val Start: Cursor = Cursor(commitGroup = 0L, position = -1L)
 
+  /** After every event: the cursor of a value that depends on no event, so is
+    * never behind (a plain signal seen as a live value).
+    */
+  val End: Cursor =
+    Cursor(commitGroup = Long.MaxValue, position = Long.MaxValue)
+
   /** The event store's delivery order: by commit group, then by position. Must
     * match P4S's `Ordering[ReadCursor]`. Use with
     * `import prototype.shared.Cursors.given`.

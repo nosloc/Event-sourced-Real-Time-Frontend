@@ -3,7 +3,7 @@ package prototype.client.live
 import scala.scalajs.js
 
 import prototype.api.{Cursor, EventMessage, Heartbeat}
-import prototype.shared.{StreamHeartbeat, StreamOpened}
+import prototype.shared.{Cursors, StreamHeartbeat, StreamOpened}
 
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
@@ -47,6 +47,12 @@ final class LiveFeed:
   // stream delivers in delivery order, so it is the newest one
   private val lastCursorVar: Var[Option[Cursor]] = Var(None)
   def lastCursor: Option[Cursor] = lastCursorVar.now()
+  // The cursor of the last event handed to the sources, any type. Derived from
+  // `events`, so it moves in the same transaction as the sources' models
+  val deliveredS: Signal[Cursor] =
+    events
+      .collect { case FeedMessage.Event(message) => message.cursor }
+      .toSignal(Cursors.Start)
 
   // The position of the last event received, -1 before the first one: the
   // event a step of the trace belongs to

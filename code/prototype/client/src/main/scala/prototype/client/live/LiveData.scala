@@ -1,8 +1,13 @@
 package prototype.client.live
 
+import scala.math.Ordering.Implicits.infixOrderingOps
+
 import cats.effect.IO
 
+import prototype.api.Cursor
 import prototype.client.live.SyncCheckModel.Local
+import prototype.shared.Cursors
+import prototype.shared.Cursors.given
 
 import com.raquo.laminar.api.L.*
 
@@ -46,6 +51,11 @@ trait LiveData[A]:
   def keepLoaded: Mod[HtmlElement] =
     valueS --> Observer.empty
 
+  def cursorS: Signal[Cursor]
+
+  def reached(cursor: Cursor): Signal[Boolean] =
+    cursorS.map(_ >= cursor)
+
   // The members of the values built below are vals, not defs: each reader then
   // shares one signal, so `f` runs once per change, not once per reader
 
@@ -56,6 +66,7 @@ trait LiveData[A]:
       val loadingS: Signal[Boolean] = self.loadingS
       val errorS: Signal[Option[Throwable]] = self.errorS
       val syncS: Signal[SyncStatus] = self.syncS
+      val cursorS: Signal[Cursor] = self.cursorS
 
   /** Two live values combined by `f`, recomputed when either changes: present
     * once both are, loading while either loads, this one's error first.
@@ -72,6 +83,8 @@ trait LiveData[A]:
         self.errorS.combineWithFn(that.errorS)(_.orElse(_))
       val syncS: Signal[SyncStatus] =
         self.syncS.combineWithFn(that.syncS)(_ ++ _)
+      val cursorS: Signal[Cursor] =
+        self.cursorS.combineWithFn(that.cursorS)(_.min(_))
 
   final def combineWith[B](that: LiveData[B]): LiveData[(A, B)] =
     combineWithFn(that)((_, _))
@@ -89,7 +102,7 @@ trait LiveData[A]:
       val loadingS: Signal[Boolean] = self.loadingS
       val errorS: Signal[Option[Throwable]] = self.errorS
       val syncS: Signal[SyncStatus] = self.syncS
-
+      val cursorS: Signal[Cursor] = self.cursorS
   final def combineWith[B](that: Signal[B]): LiveData[(A, B)] =
     combineWithFn(that)((_, _))
 
@@ -103,6 +116,7 @@ trait LiveData[A]:
       val loadingS: Signal[Boolean] = self.loadingS
       val errorS: Signal[Option[Throwable]] = self.errorS
       val syncS: Signal[SyncStatus] = self.syncS
+      val cursorS: Signal[Cursor] = self.cursorS
 
   /** This live value, also compared with the server's own computation of it
     * (`load`), for a value derived in the browser that the server can compute
@@ -138,6 +152,7 @@ trait LiveData[A]:
         self.syncS.combineWithFn(
           SyncCheck(feed, name, localS, load, same)
         )(_ ++ _)
+      val cursorS: Signal[Cursor] = self.cursorS
 
 end LiveData
 
@@ -150,6 +165,8 @@ object LiveData:
       val loadingS: Signal[Boolean] = Val(false)
       val errorS: Signal[Option[Throwable]] = Val(None)
       val syncS: Signal[SyncStatus] = Val(SyncStatus.nothingToCheck)
+      // Depends on no event: never behind, and neutral in a combination
+      val cursorS: Signal[Cursor] = Val(Cursors.End)
 
   /** The live value of the source `f` picks for the current key. Only that
     * source runs: a key change drops the previous one, and the new one starts
@@ -165,3 +182,4 @@ object LiveData:
       val loadingS: Signal[Boolean] = current.flatMapSwitch(_.loadingS)
       val errorS: Signal[Option[Throwable]] = current.flatMapSwitch(_.errorS)
       val syncS: Signal[SyncStatus] = current.flatMapSwitch(_.syncS)
+      val cursorS: Signal[Cursor] = current.flatMapSwitch(_.cursorS)
