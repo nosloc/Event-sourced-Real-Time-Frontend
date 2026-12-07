@@ -40,7 +40,7 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
   private def loadDuring(burst: Long, at: Long): Model =
     run(
       initial,
-      Seq(Input.Started("k")) ++ received(1L to burst) :+ snapshot(at)
+      Seq(Input.Opened("k")) ++ received(1L to burst) :+ snapshot(at)
     )
 
   "A load" should "apply the events received during it, after the snapshot" in {
@@ -59,7 +59,10 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
   it should "be accepted from an empty projection (position -1)" in {
     // Nothing was dropped: "nothing dropped" must not compare above -1
     val state =
-      run(initial, Seq(Input.Started("k"), Input.Loaded("k", Nil, Nil, cursorAt(-1L))))
+      run(
+        initial,
+        Seq(Input.Opened("k"), Input.Loaded("k", Nil, Nil, cursorAt(-1L)))
+      )
     state.value shouldBe Some(Nil)
     state.refetches shouldBe 0
     state.loading shouldBe false
@@ -80,7 +83,7 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
       // The read model is at 10; 11 was sent before the stream opened
       val state = run(
         initial,
-        Seq(Input.Started("k"), snapshotWithCatchUp(10L, Seq(11L)))
+        Seq(Input.Opened("k"), snapshotWithCatchUp(10L, Seq(11L)))
       )
       state.value shouldBe Some((1L to 11L).toList)
       state.cursor shouldBe cursorAt(11L)
@@ -90,7 +93,7 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
     // 11 and 12 arrive during the load; the catch-up holds 11 (head 11)
     val state = run(
       initial,
-      Seq(Input.Started("k")) ++ received(Seq(11L, 12L)) :+
+      Seq(Input.Opened("k")) ++ received(Seq(11L, 12L)) :+
         snapshotWithCatchUp(10L, Seq(11L))
     )
     state.value shouldBe Some((1L to 12L).toList)
@@ -114,7 +117,9 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
     state.value shouldBe rejected.value
     state.cursor shouldBe rejected.cursor
     // The event is held back, not applied
-    state.tail.last shouldBe (cursorAt(MaxTailSize + 51L) -> (MaxTailSize + 51L))
+    state.tail.last shouldBe (cursorAt(
+      MaxTailSize + 51L
+    ) -> (MaxTailSize + 51L))
   }
 
   it should "be completed by a newer snapshot, and the counter reset" in {
@@ -148,15 +153,22 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
       // Live at 12: 12 came by the stream, after a snapshot at 11. A reconnect's
       // reload answers with a head of 11, as when 12 was of a type the load
       // did not send
-      val live = run(initial, Seq(Input.Started("k"), snapshot(11L)) ++ received(Seq(12L)))
+      val live = run(
+        initial,
+        Seq(Input.Opened("k"), snapshot(11L)) ++ received(Seq(12L))
+      )
       live.cursor shouldBe cursorAt(12L)
-      val refused = run(live, Seq(Input.Closed, Input.Started("k"), snapshot(11L)))
+      val refused =
+        run(live, Seq(Input.Closed, Input.Opened("k"), snapshot(11L)))
       refused.refetches shouldBe 1
       refused.loading shouldBe true
       refused.value shouldBe live.value
       refused.cursor shouldBe cursorAt(12L)
       // The reload it asks for sends 12 in its catch-up: applied once
-      val state = run(refused, Seq(Input.Started("k"), snapshotWithCatchUp(11L, Seq(12L))))
+      val state = run(
+        refused,
+        Seq(Input.Started("k"), snapshotWithCatchUp(11L, Seq(12L)))
+      )
       state.value shouldBe Some((1L to 12L).toList)
       state.cursor shouldBe cursorAt(12L)
       state.refetches shouldBe 0
@@ -168,7 +180,7 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
   private def reconnectedAt100: Model =
     run(
       initial,
-      Seq(Input.Started("k"), snapshot(100L), Input.Started("k")) ++
+      Seq(Input.Opened("k"), snapshot(100L), Input.Closed, Input.Opened("k")) ++
         received(Seq(111L))
     )
 
@@ -209,7 +221,7 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
       val straddled = run(
         initial,
         Seq(
-          Input.Started("k"),
+          Input.Opened("k"),
           snapshot(100L),
           Input.Started("k"),
           Input.Closed,
@@ -220,7 +232,7 @@ class LiveModelSpec extends AnyFlatSpec with Matchers:
       holes(straddled) shouldBe Nil
       // The reload after the reopening completes it: its head covers 111,
       // received before it
-      val state = run(straddled, Seq(Input.Started("k"), snapshot(111L)))
+      val state = run(straddled, Seq(Input.Opened("k"), snapshot(111L)))
       state.value shouldBe Some((1L to 111L).toList)
       state.behind shouldBe false
     }

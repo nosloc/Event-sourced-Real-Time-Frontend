@@ -9,7 +9,8 @@ import prototype.shared.Cursors.given
 object LiveModel:
 
   /** What can change the state of a live value: an event received, the stream
-    * closing, or a load of its snapshot that starts, succeeds or fails.
+    * closing, or a load of its snapshot that starts (because the stream opened,
+    * or for another reason), succeeds or fails.
     *
     * K is the type of the key, A is the type of the value, E is the type of the
     * event
@@ -19,8 +20,13 @@ object LiveModel:
     case Received(cursor: Cursor, event: E)
     // The stream closed: events are missed until it reopens
     case Closed
-    // A load of the snapshot for this key has started. Assumed only while the
-    // stream is open: `ReplayedLiveData` starts none while it is closed
+    // A load of the snapshot for this key has started because the stream
+    // opened (the first opening or a reconnect): the events it misses come
+    // after its head, on the stream, so its snapshot can lift `behind`
+    case Opened(key: K)
+    // A load of the snapshot for this key has started for another reason (a
+    // key change, a refetch), maybe while the stream is closed: its snapshot
+    // lifts `behind` only if the stream has reopened since it last closed
     case Started(key: K)
     // The snapshot for this key arrived, with the events its read model had not
     // saved yet (`catchUp`): together, complete up to `head`
@@ -36,8 +42,9 @@ object LiveModel:
     *
     * `behind`: the value may miss events (stream closed or load started, no
     * snapshot accepted since), so events only go to the tail.
-    * `closedSinceStarted`: the stream closed during the current load, so its
-    * snapshot may miss events and does not lift `behind`.
+    * `reopenedSinceClosed`: the stream opened and has not closed since, so a
+    * snapshot loaded now misses no event the stream will not send, and lifts
+    * `behind`. False until the first opening.
     */
   final case class State[K, A, E](
       value: Option[A],
@@ -47,7 +54,7 @@ object LiveModel:
       highestDiscarded: Option[Cursor],
       refetches: Int,
       behind: Boolean,
-      closedSinceStarted: Boolean,
+      reopenedSinceClosed: Boolean,
       loading: Boolean,
       error: Option[Throwable]
   ):
@@ -63,7 +70,7 @@ object LiveModel:
       highestDiscarded = None,
       refetches = 0,
       behind = false,
-      closedSinceStarted = false,
+      reopenedSinceClosed = false,
       loading = false,
       error = None
     )
@@ -74,6 +81,32 @@ object LiveModel:
       evolve: (K, A, E) => A
   )(state: State[K, A, E], input: Input[K, A, E]): State[K, A, E] =
     import Input.*
+
+    // A load starts, for either reason: behind until a snapshot is accepted.
+    // The tail starts empty: its head covers what came before
+    def startSnapshotLoad(askedKey: K): State[K, A, E] =
+      if state.key.contains(askedKey) then
+        state.copy(
+          tail = Vector.empty,
+          highestDiscarded = None,
+          behind = true,
+          loading = true,
+          error = None
+        )
+      else
+        // A new key: nothing shown yet, and the old cursor was the old key's
+        state.copy(
+          value = None,
+          key = Some(askedKey),
+          cursor = Cursors.Start,
+          tail = Vector.empty,
+          highestDiscarded = None,
+          refetches = 0,
+          behind = true,
+          loading = true,
+          error = None
+        )
+
     input match
       case Received(cursor, event) =>
         (state.key, state.value) match
@@ -96,75 +129,58 @@ object LiveModel:
             )
 
       case Closed =>
-        state.copy(behind = true, closedSinceStarted = true)
+        state.copy(behind = true, reopenedSinceClosed = false)
 
+      case Opened(key) =>
+        startSnapshotLoad(key).copy(reopenedSinceClosed = true)
       case Started(key) =>
-        // A reload may follow missed events (a reconnect): behind until
-        // accepted. The tail starts empty: its head covers what came before
-        if state.key.contains(key) then
-          state.copy(
-            tail = Vector.empty,
-            highestDiscarded = None,
-            behind = true,
-            closedSinceStarted = false,
-            loading = true,
-            error = None
-          )
-        else
-          // A new key: nothing shown yet, and the old cursor was the old key's
-          state.copy(
-            value = None,
-            key = Some(key),
-            cursor = Cursors.Start,
-            tail = Vector.empty,
-            highestDiscarded = None,
-            refetches = 0,
-            behind = true,
-            closedSinceStarted = false,
-            loading = true,
-            error = None
-          )
-
+        startSnapshotLoad(key)
       case Loaded(key, snapshot, catchUp, head) =>
-        val value = catchUp.foldLeft(snapshot)((v, e) => evolve(key, v, e))
-        if state.highestDiscarded.exists(_ > head) || head < state.cursor then
-          // Events after the head were dropped, so it cannot be completed, or
-          // it is older than the value (never shown: the value never goes
-          // back). Show it only if newer, freeze the value and ask for a new
-          // load
-          val (newValue, newCursor) =
-            if state.cursor < head then (Some(value), head)
-            else (state.value, state.cursor)
-          state.copy(
-            refetches = state.refetches + 1,
-            loading = true,
-            value = newValue,
-            cursor = newCursor
-          )
+        if !state.key.contains(key) then
+          state // Ignore a late load for a key that was already replaced by another one
         else
-          // The events kept aside at or below the head are already in it
-          val eventsAfterHead =
-            state.tail.filter(_._1 > head)
-          val newCursor =
-            eventsAfterHead.map(_._1).maxOption.getOrElse(head)
-          val newValue =
-            eventsAfterHead.map(_._2).foldLeft(value) { case (v, e) =>
-              evolve(key, v, e)
-            }
-          // Still behind if the stream closed during this load. The tail is
-          // in the value now
-          state.copy(
-            value = Some(newValue),
-            key = Some(key),
-            cursor = newCursor,
-            tail = Vector.empty,
-            highestDiscarded = None,
-            refetches = 0,
-            behind = state.closedSinceStarted,
-            loading = false,
-            error = None
-          )
+          val value = catchUp.foldLeft(snapshot)((v, e) => evolve(key, v, e))
+          if state.highestDiscarded.exists(_ > head) || head < state.cursor then
+            // Events after the head were dropped, so it cannot be completed, or
+            // it is older than the value (never shown: the value never goes
+            // back). Show it only if newer, freeze the value and ask for a new
+            // load
+            val (newValue, newCursor) =
+              if state.cursor < head then (Some(value), head)
+              else (state.value, state.cursor)
+            state.copy(
+              refetches = state.refetches + 1,
+              loading = true,
+              value = newValue,
+              cursor = newCursor
+            )
+          else
+            // The events kept aside at or below the head are already in it
+            val eventsAfterHead =
+              state.tail.filter(_._1 > head)
+            val newCursor =
+              eventsAfterHead.map(_._1).maxOption.getOrElse(head)
+            val newValue =
+              eventsAfterHead.map(_._2).foldLeft(value) { case (v, e) =>
+                evolve(key, v, e)
+              }
+            // Still behind if the stream has not reopened since it last
+            // closed (it closed during this load, or the load started while
+            // it was closed). The tail is in the value now
+            state.copy(
+              value = Some(newValue),
+              cursor = newCursor,
+              tail = Vector.empty,
+              highestDiscarded = None,
+              refetches = 0,
+              behind = !state.reopenedSinceClosed,
+              loading = false,
+              error = None
+            )
       // Stays behind: frozen, with the error shown
-      case Failed(_, error) =>
-        state.copy(loading = false, error = Some(error))
+      case Failed(key, error) =>
+        if !state.key.contains(key) then
+          state // Ignore a late load for a key that was already replaced by another one
+        else state.copy(loading = false, error = Some(error))
+
 end LiveModel

@@ -15,14 +15,17 @@ import org.scalajs.dom
 
 /** A `LiveData` kept up to date by replaying the server's events in the
   * browser, for one key at a time. Its snapshot is loaded once the stream has
-  * subscribed, and again after a reconnect or a key change while the stream is
-  * open; it comes with the events its read model had not saved yet, folded on
-  * it. The events received are applied with `evolve`, in the order received:
-  * those received during the load are kept aside (the last 256), those already
-  * in the snapshot are not applied twice, and a snapshot whose later events
-  * were dropped is loaded again until one is complete (see `LiveModel.step`).
-  * After the stream closes or a reload starts, the value stays frozen until a
-  * snapshot is accepted. Nothing runs until one of its signals is read.
+  * subscribed, and again after a reconnect or a key change (even while the
+  * stream is closed, so the old key's value is never shown for the new one); it
+  * comes with the events its read model had not saved yet, folded on it. The
+  * events received are applied with `evolve`, in the order received: those
+  * received during the load are kept aside (the last 256), those already in the
+  * snapshot are not applied twice, and a snapshot whose later events were
+  * dropped is loaded again until one is complete (see `LiveModel.step`). After
+  * the stream closes or a reload starts, the value stays frozen until a
+  * snapshot is accepted; a snapshot loaded while the stream is closed is shown
+  * but stays frozen until the reload after the reopening. Nothing runs until
+  * one of its signals is read.
   *
   * K is the type of the key (for example a therapist), A the type of the value,
   * E the type of the events `decode` keeps. `name` names it in the trace and in
@@ -37,17 +40,21 @@ final class ReplayedLiveData[K, A, E](
     evolve: (K, A, E) => A,
     same: Same[A] = Same.equal[A]
 ) extends LiveData[A]:
+  import ReplayedLiveData.LoadType
 
   // A snapshot rejected by `LiveModel.step` asks for a new load here. The bus breaks the loop
   private val refetchBus = new EventBus[K]
 
-  private val reloadKey: EventStream[K] =
+  private val openLoad: EventStream[(K, LoadType)] =
     feed.openings
       .sample(key)
-      .mergeWith(
-        key.changes.filterWith(feed.isOpenS),
-        refetchBus.events.filterWith(feed.isOpenS)
-      )
+      .map((_, LoadType.Opening))
+  private val newKeyLoad: EventStream[(K, LoadType)] =
+    key.changes.map((_, LoadType.KeyChange))
+  private val refetchLoad: EventStream[(K, LoadType)] =
+    refetchBus.events.map((_, LoadType.Refetch))
+  private val reloadKey: EventStream[(K, LoadType)] =
+    openLoad.mergeWith(newKeyLoad, refetchLoad)
 
   private val receivedInput: EventStream[Input[K, A, E]] =
     feed.events
@@ -74,15 +81,17 @@ final class ReplayedLiveData[K, A, E](
   // loads of the snapshot, with the position the snapshot includes
   private val stateS: Signal[LiveModel.State[K, A, E]] =
     reloadKey
-      .flatMapWithStatus(k => Api.stream(load(k)))
+      .flatMapWithStatus((k, _) => Api.stream(load(k)))
       .map {
-        case Pending(k) =>
+        case Pending((k, LoadType.Opening)) =>
+          Input.Opened(k)
+        case Pending((k, _)) =>
           Input.Started(k)
         // An event of the catch-up that does not decode is skipped, as on the
         // stream
-        case Resolved(k, Right((value, catchUp)), _) =>
+        case Resolved((k, _), Right((value, catchUp)), _) =>
           Input.Loaded(k, value, catchUp.events.flatMap(decode), catchUp.head)
-        case Resolved(k, Left(error), _) =>
+        case Resolved((k, _), Left(error), _) =>
           Input.Failed(k, error)
       }
       .mergeWith(receivedInput, closedInput)
@@ -97,6 +106,10 @@ final class ReplayedLiveData[K, A, E](
             )
           case Input.Closed     => ()
           case Input.Started(k) =>
+            feed.tracer.record(
+              TraceStep.Kind.SnapshotRequested(name, s"$name for $k")
+            )
+          case Input.Opened(k) =>
             feed.tracer.record(
               TraceStep.Kind.SnapshotRequested(name, s"$name for $k")
             )
@@ -208,3 +221,10 @@ object ReplayedLiveData:
       evolve = (_, value, event) => evolve(value, event),
       same = same
     )
+
+  // Why a load starts: only a load on an opening can be trusted to miss
+  // nothing (`LiveModel.Input.Opened`); the others become `Started`
+  private[live] enum LoadType:
+    case Opening
+    case KeyChange
+    case Refetch
