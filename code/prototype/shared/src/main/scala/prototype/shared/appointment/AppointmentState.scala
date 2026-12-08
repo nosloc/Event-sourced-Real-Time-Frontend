@@ -4,6 +4,7 @@ import java.util.UUID
 
 import prototype.api.*
 
+import io.circe.{Decoder, Encoder}
 import smithy4s.time.Timestamp
 /*
  * The state the appointment events fold into (see `AppointmentEvolve`), the
@@ -20,7 +21,8 @@ final case class PrestationRow(
     unitPrice: Float,
     quantity: Int,
     status: PrestationStatus
-)
+) derives Encoder,
+      Decoder
 
 /** An appointment with its prestations, as the projection sees it. It is stored
   * in two tables (see `AppointmentRepository`). Plain ids and times: the smithy
@@ -36,7 +38,8 @@ final case class AppointmentState(
     startTime: Long,
     endTime: Long,
     prestations: List[PrestationRow]
-)
+) derives Encoder,
+      Decoder
 
 /** The state and the API's `Appointment` are the same data in two shapes: the
   * state uses plain ids and times (as stored and folded), the API its smithy

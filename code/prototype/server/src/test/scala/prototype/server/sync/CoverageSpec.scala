@@ -10,6 +10,7 @@ import prototype.api.{AppointmentType, Cursor, Role}
 import prototype.server.support.InMemoryEventStore
 import prototype.shared.appointment.{
   AppointmentCreated,
+  AppointmentState,
   TherapistAddedToAppointment
 }
 import prototype.shared.events.PrototypeEvent
@@ -56,14 +57,11 @@ class CoverageSpec extends AsyncFlatSpec with AsyncIOSpec with Matchers:
     AppointmentCreated(UUID.randomUUID(), List("arb"), Nil, AppointmentType.INDIVIDUAL, 0L, 3600L)
 
   private def addedTo: TherapistAddedToAppointment =
+    val id = UUID.randomUUID()
     TherapistAddedToAppointment(
-      UUID.randomUUID(),
+      id,
       "mdp",
-      List("arb", "mdp"),
-      Nil,
-      AppointmentType.INDIVIDUAL,
-      0L,
-      3600L
+      AppointmentState(id, List("arb", "mdp"), Nil, AppointmentType.INDIVIDUAL, 0L, 3600L, prestations = Nil)
     )
 
   /** Checkpoints set by hand, by read model name and position (commit group

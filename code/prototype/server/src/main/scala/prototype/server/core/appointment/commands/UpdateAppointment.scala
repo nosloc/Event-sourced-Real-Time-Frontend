@@ -108,6 +108,20 @@ object UpdateAppointment:
         state.afterPatientAdded(event)
       )
 
+      // The appointment's prestations, for the whole appointment the people
+      // added receive. They carry the appointment's tag, so they are in the
+      // history read and in its concurrency check: a prestation written
+      // meanwhile makes this update conflict, so none is left out
+      on[PrestationCreated].allEvents.evolve((state, event) =>
+        state.afterPrestationCreated(event)
+      )
+      on[PrestationStatusUpdated].allEvents.evolve((state, event) =>
+        state.afterPrestationStatusUpdated(event)
+      )
+      on[PrestationDeleted].allEvents.evolve((state, event) =>
+        state.afterPrestationDeleted(event)
+      )
+
       // The same rules as the creation, once the appointment is known to exist
       reject:
         case (state, command) if !state.exists(command.id) =>
@@ -146,13 +160,15 @@ object UpdateAppointment:
       emitManyTagged: (state, command) =>
         val (start, end) = span(command)
         val old = state.appointments(command.id)
+        // An update never changes the prestations: compared with its own
         val unchanged =
           old == AppointmentSlot(
             command.therapistIds.toSet,
             command.patientIds.toSet,
             command.apptType,
             start,
-            end
+            end,
+            old.prestations
           )
         if unchanged then Nil
         else
@@ -188,29 +204,22 @@ object UpdateAppointment:
           )
 
           // Each person who joins gets the whole appointment, as it is after
-          // this update, in their own stream only
+          // this update, with its prestations, in their own stream only
+          val appointment = AppointmentState(
+            command.id,
+            command.therapistIds.distinct,
+            command.patientIds.distinct,
+            command.apptType,
+            start,
+            end,
+            old.prestations
+          )
           val joined: List[(Set[Tag], PrototypeEvent)] =
             addedTherapists.map(therapist =>
               Set(TherapistScopes.Therapist(therapist).toTag) ->
-                TherapistAddedToAppointment(
-                  command.id,
-                  therapist,
-                  command.therapistIds.distinct,
-                  command.patientIds.distinct,
-                  command.apptType,
-                  start,
-                  end
-                )
+                TherapistAddedToAppointment(command.id, therapist, appointment)
             ) ++ addedPatients.map(patient =>
               Set(PatientScopes.Patient(patient).toTag) ->
-                PatientAddedToAppointment(
-                  command.id,
-                  patient,
-                  command.therapistIds.distinct,
-                  command.patientIds.distinct,
-                  command.apptType,
-                  start,
-                  end
-                )
+                PatientAddedToAppointment(command.id, patient, appointment)
             )
           (patchTags -> patch) :: joined

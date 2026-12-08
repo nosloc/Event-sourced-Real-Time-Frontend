@@ -99,26 +99,20 @@ final case class PrestationDeleted(
 ) extends AppointmentEvent derives Encoder, Decoder
 
 // To each therapist an update adds, and only in their stream: the whole
-// appointment as the update leaves it, since their stream holds nothing about
-// it to apply the update to. The appointment projection ignores it: the update
-// already lists who joined
+// appointment as the update leaves it, prestations included, since their stream
+// holds nothing about it to apply the update to. It must carry everything a
+// receiver needs to build the appointment from this event alone: a field added
+// to `AppointmentState` comes with it. The appointment projection already holds
+// the appointment, so it keeps it: the update already lists who joined
 final case class TherapistAddedToAppointment(
     id: UUID, // The appointment id
     therapistId: String, // The trigram of the therapist added
-    appointmentTherapists: List[String],
-    appointmentPatients: List[UUID],
-    appointmentType: AppointmentType,
-    appointmentStartTime: Long,
-    appointmentEndTime: Long
+    appointment: AppointmentState
 ) extends AppointmentEvent derives Encoder, Decoder
 
-// The same for each patient an update adds
+// The same for each patient an update adds, in their stream
 final case class PatientAddedToAppointment(
     id: UUID, // The appointment id
     patientId: UUID, // The patient added
-    appointmentTherapists: List[String],
-    appointmentPatients: List[UUID],
-    appointmentType: AppointmentType,
-    appointmentStartTime: Long,
-    appointmentEndTime: Long
+    appointment: AppointmentState
 ) extends AppointmentEvent derives Encoder, Decoder

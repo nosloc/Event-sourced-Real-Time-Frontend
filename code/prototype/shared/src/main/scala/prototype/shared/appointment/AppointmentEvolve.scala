@@ -103,25 +103,25 @@ object AppointmentEvolve:
           )
         )
 
-      // Whoever is added gets the whole appointment. An appointment already
-      // known gets the update itself, and keeps its prestations
+      // Whoever is added gets the whole appointment, prestations included. An
+      // appointment already known gets the update itself, and keeps its own
       case added: TherapistAddedToAppointment =>
         Right(
           appointment.orElse(
             Some(
-              newAppointment(
-                added.id,
-                added.appointmentTherapists,
-                added.appointmentPatients,
-                added.appointmentType,
-                added.appointmentStartTime,
-                added.appointmentEndTime
-              )
+              added.appointment
             )
           )
         )
 
-      case _: PatientAddedToAppointment => Right(appointment)
+      case added: PatientAddedToAppointment =>
+        Right(
+          appointment.orElse(
+            Some(
+              added.appointment
+            )
+          )
+        )
 
   // A change needs the appointment it is about
   private def existing(
@@ -148,5 +148,5 @@ object AppointmentEvolve:
       apptType,
       startTime,
       endTime,
-      Nil
+      List.empty[PrestationRow]
     )

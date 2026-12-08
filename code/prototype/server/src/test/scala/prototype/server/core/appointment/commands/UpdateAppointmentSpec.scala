@@ -66,15 +66,19 @@ class UpdateAppointmentSpec extends AsyncFlatSpec with AsyncIOSpec with Matchers
             patientsAdded = Nil,
             patientsRemoved = List(patient1)
           ),
-          // The appointment as it is after the update
+          // The appointment as it is after the update (no prestations yet)
           TherapistAddedToAppointment(
             appointmentId(1),
             "qrs",
-            List("abc", "qrs"),
-            List(patient2),
-            AppointmentType.COUPLE,
-            millis(14),
-            millis(15)
+            AppointmentState(
+              appointmentId(1),
+              List("abc", "qrs"),
+              List(patient2),
+              AppointmentType.COUPLE,
+              millis(14),
+              millis(15),
+              prestations = Nil
+            )
           )
         )
       )
