@@ -189,11 +189,12 @@ final class RefreshedLiveData[K, A](
   // As in `ReplayedLiveData`: idle (no refresh in flight) means up to date
   override val cursorS: Signal[Cursor] =
     stateS.combineWithFn(feed.deliveredS)((state, delivered) =>
-      // Given up or failed: the value misses an event, so it is behind
+      // Failed: the value may miss an event, so it is behind. Still retrying
+      // past the warning is not idle, so it is behind too
       val upToDate =
         state.value.isDefined && !state.loading &&
           state.phase == RefreshModel.Phase.Idle &&
-          state.givenUpOn.isEmpty && state.error.isEmpty
+          state.error.isEmpty
       if upToDate then state.cursor max delivered else state.cursor
     )
 

@@ -14,11 +14,16 @@ object RefreshModel:
     */
   val FirstRetryDelay: FiniteDuration = 100.millis
 
-  /** The longest delay between two retries: the delay doubles up to it */
-  val MaxRetryDelay: FiniteDuration = 2.seconds
+  /** The longest delay between two retries: the delay doubles up to it. The
+    * retries never stop: a read model that stopped is asked about once a
+    * minute, by every tab that shows it
+    */
+  val MaxRetryDelay: FiniteDuration = 1.minute
 
-  /** How many times a load is asked again for one event: about 11 s */
-  val MaxRetries: Int = 9
+  /** How many retries for one event before the error is shown, the figures
+    * kept: about 13 s. Past it, the next event asks again at once
+    */
+  val MaxRetriesBeforeWarning: Int = 7
 
   /** The delay before a retry.
     *
@@ -28,8 +33,8 @@ object RefreshModel:
     *   a random number in [0, 1): it spreads the delay by ±50 %, so that the
     *   tabs that got the same event do not retry together
     * @return
-    *   `FirstRetryDelay` doubled at each attempt, at most `MaxRetryDelay`,
-    *   then spread
+    *   `FirstRetryDelay` doubled at each attempt, at most `MaxRetryDelay`, then
+    *   spread
     */
   def retryDelay(attempt: Int, jitter: Double): FiniteDuration =
     if attempt <= 0 then Duration.Zero
@@ -57,7 +62,8 @@ object RefreshModel:
       * @param after
       *   what the load asks the server to cover, none for a load from scratch
       * @param attempt
-      *   how many times it was asked again after "not yet"
+      *   how many times it was asked again after "not yet", since the load
+      *   started or an event woke it
       * @param pending
       *   the highest cursor seen while the load is happening
       */
@@ -110,9 +116,6 @@ object RefreshModel:
     *   the cursor of the currently displayed value
     * @param phase
     *   which phase the model is in
-    * @param givenUpOn
-    *   the event a load stopped asking for at `MaxRetries`: the next event asks
-    *   for it again rather than for itself, which the read model reaches later
     */
   final case class State[K, A](
       key: Option[K],
@@ -121,8 +124,7 @@ object RefreshModel:
       error: Option[Throwable],
       cursor: Cursor,
       phase: Phase,
-      loadNumber: Int,
-      givenUpOn: Option[Cursor]
+      loadNumber: Int
   )
 
   def initial[K, A]: State[K, A] =
@@ -133,15 +135,14 @@ object RefreshModel:
       error = None,
       cursor = Cursors.Start,
       phase = Phase.Idle,
-      loadNumber = 0,
-      givenUpOn = None
+      loadNumber = 0
     )
 
   // What the model waits for: the running load's `after` and the events noted
-  // meanwhile, or the event a load gave up on
+  // meanwhile
   private def waitedFor(state: State[?, ?]): Option[Cursor] =
     state.phase match
-      case Phase.Idle                         => state.givenUpOn
+      case Phase.Idle                        => None
       case Phase.InFlight(after, _, pending) => newest(after, pending)
 
   // The newest of two cursors, if any
@@ -186,8 +187,7 @@ object RefreshModel:
             loading = true,
             error = None,
             phase = Phase.InFlight(after, 0, None),
-            loadNumber = newLoadNumber,
-            givenUpOn = None
+            loadNumber = newLoadNumber
           ),
           Some(Outcome.InitialLoad(key, after, newLoadNumber))
         )
@@ -196,38 +196,44 @@ object RefreshModel:
       case EventArrived(cursor) =>
         state.phase match
           case Phase.Idle =>
-            (state.key, state.givenUpOn) match
-              // After a load gave up: ask again for its event, this one noted.
-              // The error stays until the answer
-              case (Some(k), Some(after)) =>
+            state.key match
+              case Some(k) =>
                 (
                   state.copy(
                     loading = true,
-                    phase = Phase.InFlight(Some(after), 0, Some(cursor)),
-                    loadNumber = newLoadNumber,
-                    givenUpOn = None
-                  ),
-                  Some(Outcome.Load(k, after, newLoadNumber))
-                )
-              case (Some(k), None) =>
-                (
-                  state.copy(
-                    loading = true,
-                    error = None,
                     phase = Phase.InFlight(Some(cursor), 0, None),
+                    error = None,
                     loadNumber = newLoadNumber
                   ),
                   Some(Outcome.Load(k, cursor, newLoadNumber))
                 )
-              case (None, _) => (state, None)
-          case inFlight @ Phase.InFlight(_, _, pendingOpt) =>
+              case None => (state, None)
+          case inFlight @ Phase.InFlight(after, attempts, pendingOpt) =>
             val newPending = pendingOpt match
               case Some(p) => Cursors.ordering.max(p, cursor)
               case None    => cursor
-            (
-              state.copy(phase = inFlight.copy(pending = Some(newPending))),
-              Some(Outcome.Batched(cursor, newLoadNumber))
-            )
+            // Past the warning, the retries wait up to `MaxRetryDelay`: an
+            // event cuts that wait short and asks again at once, for the same
+            // `after` (asking for the new event would chase the head). The
+            // count starts again, so the next wake comes after a new fast phase
+            (state.key, after) match
+              case (Some(k), Some(waited))
+                  if attempts > MaxRetriesBeforeWarning =>
+                (
+                  state.copy(
+                    phase =
+                      inFlight.copy(pending = Some(newPending), attempt = 0),
+                    loadNumber = newLoadNumber
+                  ),
+                  Some(
+                    Outcome.Retry(k, waited, 0, state.loadNumber, newLoadNumber)
+                  )
+                )
+              case _ =>
+                (
+                  state.copy(phase = inFlight.copy(pending = Some(newPending))),
+                  Some(Outcome.Batched(cursor, newLoadNumber))
+                )
 
       // Ignore a result that doesn't match the current key
       case Loaded(key, _, _) if !state.key.contains(key) =>
@@ -276,17 +282,22 @@ object RefreshModel:
       case NotYet(key) if !state.key.contains(key) => (state, None)
 
       // Ask again for the same event after `retryDelay`, keeping the events
-      // seen meanwhile, until `MaxRetries`; then the error, as a failure
+      // seen meanwhile, and never stop. Past `MaxRetriesBeforeWarning`, the
+      // error is shown (the figures kept) until an answer clears it
       case NotYet(key) =>
         state.phase match
-          case Phase.Idle => (state, None)
-          case Phase.InFlight(Some(after), attempt, pending)
-              if attempt < MaxRetries =>
+          case Phase.Idle                                    => (state, None)
+          case Phase.InFlight(Some(after), attempt, pending) =>
             (
-              state.copy(
-                phase = Phase.InFlight(Some(after), attempt + 1, pending),
-                loadNumber = newLoadNumber
-              ),
+              state
+                .copy(
+                  phase = Phase.InFlight(Some(after), attempt + 1, pending),
+                  loadNumber = newLoadNumber,
+                  error =
+                    if attempt + 1 > MaxRetriesBeforeWarning then
+                      Some(NotYetCovered())
+                    else state.error
+                ),
               Some(
                 Outcome.Retry(
                   key,
@@ -296,20 +307,6 @@ object RefreshModel:
                   newLoadNumber
                 )
               )
-            )
-          // The cap reached: the error shown, the figures kept, and no retry
-          // until the next event, which asks again for this one (asking for
-          // the newest would chase the head; retrying on its own would never
-          // end if the read model stopped)
-          case Phase.InFlight(Some(after), _, _) =>
-            (
-              state.copy(
-                loading = false,
-                error = Some(NotYetCovered()),
-                phase = Phase.Idle,
-                givenUpOn = Some(after)
-              ),
-              Some(Outcome.Error(state.loadNumber))
             )
           // A load that asked for nothing: handled as a failed load whose
           // error is `NotYetCovered`, by the `Failed` case below
@@ -363,8 +360,7 @@ object RefreshModel:
             loading = true,
             error = None,
             phase = Phase.InFlight(after, 0, None),
-            loadNumber = newLoadNumber,
-            givenUpOn = None
+            loadNumber = newLoadNumber
           ),
           Some(Outcome.InitialLoad(key, after, newLoadNumber))
         )

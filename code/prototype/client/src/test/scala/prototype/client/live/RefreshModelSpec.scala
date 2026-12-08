@@ -5,7 +5,7 @@ import scala.concurrent.duration.*
 import prototype.api.{Cursor, NotYetCovered}
 import prototype.client.live.RefreshModel.{
   Input,
-  MaxRetries,
+  MaxRetriesBeforeWarning,
   Outcome,
   Phase,
   State
@@ -85,7 +85,12 @@ class RefreshModelSpec extends AnyFlatSpec with Matchers:
 
   "A 'not yet'" should "ask again for the same event" in {
     val (state, outs) =
-      run(shown, Input.EventArrived(at(11)), Input.NotYet("k"), Input.NotYet("k"))
+      run(
+        shown,
+        Input.EventArrived(at(11)),
+        Input.NotYet("k"),
+        Input.NotYet("k")
+      )
     outs.drop(1) shouldBe List(
       Outcome.Retry("k", at(11), 1, 2, 3),
       Outcome.Retry("k", at(11), 2, 3, 4)
@@ -104,49 +109,91 @@ class RefreshModelSpec extends AnyFlatSpec with Matchers:
       Input.NotYet("k")
     )
     outs.last shouldBe Outcome.Retry("k", at(11), 2, 3, 4)
-    outs.collect { case Outcome.Load(_, cursor, _) => cursor } shouldBe List(at(11))
+    outs.collect { case Outcome.Load(_, cursor, _) => cursor } shouldBe List(
+      at(11)
+    )
     state.phase shouldBe Phase.InFlight(Some(at(11)), 2, Some(at(13)))
   }
 
-  it should "give up after MaxRetries: the error, the value kept" in {
-    val (state, outs) =
-      run(shown, (Input.EventArrived(at(11)) +: notYet(MaxRetries + 1))*)
-    outs.count {
-      case Outcome.Retry(_, _, _, _, _) => true
-      case _                            => false
-    } shouldBe MaxRetries
-    outs.last shouldBe a[Outcome.Error[?, ?]]
-    state.error shouldBe Some(NotYetCovered())
-    state.value shouldBe Some("v10")
-    state.phase shouldBe Phase.Idle
-    state.loading shouldBe false
-  }
-
-  it should "stop retrying at the cap, even with events noted, so that a stopped read model is not polled forever" in {
-    val (state, outs) = run(
-      shown,
-      (Seq(Input.EventArrived(at(11)), Input.EventArrived(at(12))) ++
-        notYet(MaxRetries + 1))*
+  it should "show no error up to MaxRetriesBeforeWarning" in {
+    val (state, _) =
+      run(
+        shown,
+        (Input.EventArrived(at(11)) +: notYet(MaxRetriesBeforeWarning))*
+      )
+    state.error shouldBe None
+    state.phase shouldBe Phase.InFlight(
+      Some(at(11)),
+      MaxRetriesBeforeWarning,
+      None
     )
-    outs.last shouldBe a[Outcome.Error[?, ?]]
-    state.phase shouldBe Phase.Idle
-    state.givenUpOn shouldBe Some(at(11))
-    state.error shouldBe Some(NotYetCovered())
-    state.value shouldBe Some("v10")
   }
 
-  it should "ask again for the event it gave up on at the next event, not for the newest" in {
+  it should "never give up: past MaxRetriesBeforeWarning, keep retrying with the error shown and the value kept" in {
     val (state, outs) = run(
       shown,
-      (Input.EventArrived(at(11)) +: notYet(MaxRetries + 1) :+
+      (Input.EventArrived(at(11)) +: notYet(MaxRetriesBeforeWarning + 3))*
+    )
+    outs.last shouldBe a[Outcome.Retry[?, ?]]
+    outs.collect { case _: Outcome.Error[?, ?] => () } shouldBe empty
+    state.error shouldBe Some(NotYetCovered())
+    state.value shouldBe Some("v10")
+    state.loading shouldBe true
+    state.phase shouldBe
+      Phase.InFlight(Some(at(11)), MaxRetriesBeforeWarning + 3, None)
+  }
+
+  it should "only note an event before the warning, without asking again" in {
+    val (state, outs) = run(
+      shown,
+      (Input.EventArrived(at(11)) +: notYet(MaxRetriesBeforeWarning) :+
         Input.EventArrived(at(13)))*
     )
-    outs.last match
-      case Outcome.Load(_, after, _) => after shouldBe at(11)
-      case other                     => fail(s"Not a load: $other")
+    outs.last shouldBe a[Outcome.Batched[?, ?]]
+    state.phase shouldBe
+      Phase.InFlight(Some(at(11)), MaxRetriesBeforeWarning, Some(at(13)))
+  }
+
+  it should "be woken by an event past the warning: ask again at once for its event, not for the newest" in {
+    val (state, outs) = run(
+      shown,
+      (Input.EventArrived(at(11)) +: notYet(MaxRetriesBeforeWarning + 1) :+
+        Input.EventArrived(at(13)))*
+    )
+    // Load 2 for event 11, then one load per "not yet"
+    val lastRetry = 2 + MaxRetriesBeforeWarning + 1
+    outs.last shouldBe Outcome.Retry("k", at(11), 0, lastRetry, lastRetry + 1)
     state.phase shouldBe Phase.InFlight(Some(at(11)), 0, Some(at(13)))
-    state.givenUpOn shouldBe None
     state.error shouldBe Some(NotYetCovered())
+  }
+
+  it should "be woken once per fast phase, however many events arrive, and keep the error meanwhile" in {
+    val (state, outs) = run(
+      shown,
+      (Input.EventArrived(at(11)) +: notYet(MaxRetriesBeforeWarning + 1) ++:
+        Seq(
+          Input.EventArrived(at(12)),
+          Input.EventArrived(at(13)),
+          Input.NotYet("k")
+        ))*
+    )
+    outs.count {
+      case Outcome.Retry(_, _, 0, _, _) => true
+      case _                            => false
+    } shouldBe 1
+    state.phase shouldBe Phase.InFlight(Some(at(11)), 1, Some(at(13)))
+    state.error shouldBe Some(NotYetCovered())
+  }
+
+  it should "clear the error once an answer comes" in {
+    val (state, _) = run(
+      shown,
+      (Input.EventArrived(at(11)) +: notYet(MaxRetriesBeforeWarning + 1) :+
+        Input.Loaded("k", "v11", at(11)))*
+    )
+    state.error shouldBe None
+    state.value shouldBe Some("v11")
+    state.phase shouldBe Phase.Idle
   }
 
   "An answer" should "launch one load for the newest event noted meanwhile, not one per event" in {
@@ -239,15 +286,22 @@ class RefreshModelSpec extends AnyFlatSpec with Matchers:
     state.value shouldBe None
   }
 
-  "The retry delay" should "be none for an immediate ask, then double from 100 ms up to 2 s" in {
+  "The retry delay" should "be none for an immediate ask, then double from 100 ms up to 1 min" in {
     // A jitter of 0.5 gives the delay itself
     RefreshModel.retryDelay(0, 0.5) shouldBe Duration.Zero
-    (1 to 8).map(RefreshModel.retryDelay(_, 0.5).toMillis) shouldBe
-      Seq(100L, 200L, 400L, 800L, 1600L, 2000L, 2000L, 2000L)
+    (1 to 12).map(RefreshModel.retryDelay(_, 0.5).toMillis) shouldBe
+      Seq(100L, 200L, 400L, 800L, 1600L, 3200L, 6400L, 12800L, 25600L, 51200L,
+        60000L, 60000L)
+  }
+
+  it should "show the warning after about 13 s of fast retries" in {
+    (1 to MaxRetriesBeforeWarning)
+      .map(RefreshModel.retryDelay(_, 0.5).toMillis)
+      .sum shouldBe 12700L
   }
 
   it should "be spread by the jitter, by at most 50 % either way" in {
     RefreshModel.retryDelay(1, 0.0) shouldBe 50.millis
     RefreshModel.retryDelay(1, 0.999).toMillis should be <= 150L
-    RefreshModel.retryDelay(30, 0.999).toMillis should be <= 3000L
+    RefreshModel.retryDelay(30, 0.999).toMillis should be <= 90000L
   }
