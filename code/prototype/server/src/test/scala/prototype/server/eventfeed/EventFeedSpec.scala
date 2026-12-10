@@ -14,11 +14,12 @@ import prototype.shared.{StreamHeartbeat, StreamOpened}
 
 import persistent4s.postgres.PostgresConfig
 
-import org.http4s.{Method, Request, Uri}
+import org.http4s.{Method, Request, Status, Uri}
 import org.scalatest.flatspec.AsyncFlatSpec
 import org.scalatest.matchers.should.Matchers
 import smithy4s.Blob
 import smithy4s.json.Json
+import smithy4s.time.LocalDate
 
 /** The live stream of new events, on a real Postgres in Docker: the event feed
   * projection publishes each event, the stream sends those published after it
@@ -103,7 +104,20 @@ class EventFeedSpec
     }.flatten
 
   private val streamRequest: Request[IO] =
-    Request[IO](Method.GET, Uri.unsafeFromString("/api/events/stream"))
+    streamRequestWith("")
+
+  private def streamRequestWith(query: String): Request[IO] =
+    Request[IO](
+      Method.GET,
+      Uri.unsafeFromString(s"/api/events/stream$query")
+    )
+
+  // The event message among the lines of a response's event
+  private def messageIn(lines: List[String]): IO[EventMessage] =
+    val data = lines.collect {
+      case line if line.startsWith("data: ") => line.stripPrefix("data: ")
+    }
+    IO.fromEither(Json.read[EventMessage](Blob(data.mkString)))
 
   // The first event of the response after the StreamOpened message: all its
   // lines (an event ends at a blank line; http4s writes `data:` before `id:`).
@@ -213,6 +227,41 @@ class EventFeedSpec
             Some(StreamHeartbeat.EventType)
           )
           messages.map(_._1) should not contain None
+      }
+    }
+  }
+
+  it should "send only the events its live definitions need" in {
+    freshDatabase.use { postgres =>
+      TestApp.make(postgres).use { app =>
+        for
+          message <- opened(firstMessage(app, streamRequestWith("?patients")))
+          _ <- createCompany(app, "Clinic A")
+          _ <- app.patients.createPatient(
+            "Camille",
+            "Rochat",
+            LocalDate(1987, 4, 12)
+          )
+          message <- message.joinWithNever.flatMap(messageIn)
+        yield
+          message.eventType shouldBe "PatientCreated"
+          message.cursor.position shouldBe 2L
+      }
+    }
+  }
+
+  it should "answer 400 with every malformed parameter" in {
+    freshDatabase.use { postgres =>
+      TestApp.make(postgres).use { app =>
+        for
+          response <- app.routes.orNotFound
+            .run(streamRequestWith("?foo&therapists=x&therapistAppointments"))
+          body <- response.as[String]
+        yield
+          response.status shouldBe Status.BadRequest
+          body should include("No live data named foo")
+          body should include("therapists takes no value")
+          body should include("therapistAppointments needs a value")
       }
     }
   }
