@@ -250,6 +250,26 @@ class EventFeedSpec
     }
   }
 
+  // The form a browser writes with `URLSearchParams`
+  it should "read an empty value as no value" in {
+    freshDatabase.use { postgres =>
+      TestApp.make(postgres).use { app =>
+        for
+          message <- opened(firstMessage(app, streamRequestWith("?patients=")))
+          _ <- createCompany(app, "Clinic A")
+          _ <- app.patients.createPatient(
+            "Camille",
+            "Rochat",
+            LocalDate(1987, 4, 12)
+          )
+          message <- message.joinWithNever.flatMap(messageIn)
+        yield
+          message.eventType shouldBe "PatientCreated"
+          message.cursor.position shouldBe 2L
+      }
+    }
+  }
+
   it should "answer 400 with every malformed parameter" in {
     freshDatabase.use { postgres =>
       TestApp.make(postgres).use { app =>
