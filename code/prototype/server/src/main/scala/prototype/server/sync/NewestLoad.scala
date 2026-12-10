@@ -6,7 +6,9 @@ import cats.syntax.all.*
 import prototype.api.{CatchUp, Cursor}
 import prototype.server.eventfeed.ApiCursor.toApi
 import prototype.server.eventfeed.EventMessages
+import prototype.server.livedata.LiveDefinitionPatterns
 import prototype.shared.events.PrototypeEvent
+import prototype.shared.livedata.LiveDefinition
 
 import persistent4s.{
   EventCodec,
@@ -45,9 +47,10 @@ final case class TooFarBehind(readModel: String, limit: Int)
       s"The $readModel read model is more than $limit events behind"
     )
 
-/** Loads a snapshot with the events its read model has not saved yet: every
-  * event of its types after its checkpoint. The head is the last of them, or
-  * the checkpoint. Over `maxEvents`, the load fails.
+/** Loads a snapshot with the events its read model has not saved yet: the
+  * events after its checkpoint that a live definition needs. The head is the
+  * last event read, kept or not, or the checkpoint. Over `maxEvents` events
+  * read, the load fails.
   *
   * @param eventStore
   *   where the catch-up is read from
@@ -69,6 +72,8 @@ final class NewestLoad(
     *
     * @param readModel
     *   the read model the snapshot is read from
+    * @param liveDef
+    *   the live data the snapshot belongs to: the catch-up keeps its events
     * @param snapshot
     *   reads the snapshot and the read model's checkpoint, in one transaction
     *   (`readWithCursor`)
@@ -76,9 +81,10 @@ final class NewestLoad(
     *   the snapshot, its checkpoint and its catch-up; fails with `TooFarBehind`
     *   when the catch-up holds more than `maxEvents` events
     */
-  def apply[A](readModel: ReadModel)(
+  def apply[A](readModel: ReadModel, liveDef: LiveDefinition)(
       snapshot: IO[(A, ReadCursor)]
   ): IO[Loaded[A]] =
+    val patterns = LiveDefinitionPatterns.patternsOf(liveDef)
     for
       (value, checkpoint) <- snapshot
       events <- catchUp(readModel, checkpoint)
@@ -86,7 +92,8 @@ final class NewestLoad(
         IO.fromEither(EventMessages.from(e, codec))
       )
       head = events.lastOption.fold(checkpoint)(_.metadata.cursor)
-    yield Loaded(value, checkpoint.toApi, CatchUp(messages, head.toApi))
+      kept = messages.filter(m => patterns.exists(_.matches(m)))
+    yield Loaded(value, checkpoint.toApi, CatchUp(kept, head.toApi))
 
   /** Reads every event of the read model's types after the checkpoint, page by
     * page, in delivery order.

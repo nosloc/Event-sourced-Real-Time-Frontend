@@ -38,11 +38,10 @@ object LiveDefinitionPatterns:
     import LiveDefinition.*
     import Match.{All, AnyOf}
     liveDef match
-      case Companies    => List(Pattern(AnyOf(CompanyEvent.types), All))
-      case Therapists   => List(Pattern(AnyOf(TherapistEvent.types), All))
-      case Patients     => List(Pattern(AnyOf(PatientEvent.types), All))
-      case Appointments => List(Pattern(AnyOf(AppointmentEvent.types), All))
-      case Everything   => List(Pattern(All, All))
+      case Companies  => List(Pattern(AnyOf(CompanyEvent.types), All))
+      case Therapists => List(Pattern(AnyOf(TherapistEvent.types), All))
+      case Patients   => List(Pattern(AnyOf(PatientEvent.types), All))
+      case Everything => List(Pattern(All, All))
       case TherapistAppointments(therapistId) =>
         List(
           Pattern(
@@ -50,6 +49,14 @@ object LiveDefinitionPatterns:
             AnyOf(Set(TherapistKey.from(therapistId)))
           ),
           Pattern(AnyOf(prestationTypes), All)
+        )
+      // No event names a company yet: every appointment
+      case CompanyAppointments(_) =>
+        List(
+          Pattern(
+            AnyOf(AppointmentEvent.types),
+            All
+          )
         )
       case BillingDashboard =>
         List(Pattern(AnyOf(BillingDashboardEvents.types), All))

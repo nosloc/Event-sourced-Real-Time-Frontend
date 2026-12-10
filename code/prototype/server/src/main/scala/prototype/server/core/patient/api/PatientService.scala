@@ -13,6 +13,7 @@ import prototype.server.core.patient.persistence.{
 import prototype.server.eventfeed.ApiCursor
 import prototype.server.sync.{NewestLoad, ReadModel}
 import prototype.shared.events.PrototypeEvent
+import prototype.shared.livedata.LiveDefinition
 import prototype.shared.patient.PatientState
 
 import persistent4s.CommandRuntime
@@ -59,7 +60,7 @@ class PatientServiceImpl(
 
   // Sorted by last then first name: a projection has no stable order
   override def listPatients(): IO[ListPatientsOutput] =
-    load(readModel)(patients.allPatients).map(loaded =>
+    load(readModel, LiveDefinition.Patients)(patients.allPatients).map(loaded =>
       ListPatientsOutput(
         loaded.snapshot
           .sortBy(p => (p.lastName, p.firstName))
@@ -71,6 +72,7 @@ class PatientServiceImpl(
 
   override def getPatient(patientId: PatientId): IO[GetPatientOutput] =
     patients.find(patientId.value).flatMap {
-      case Some(state) => IO.pure(GetPatientOutput(PatientState.toPatient(state)))
-      case None        => IO.raiseError(PatientNotFound(patientId))
+      case Some(state) =>
+        IO.pure(GetPatientOutput(PatientState.toPatient(state)))
+      case None => IO.raiseError(PatientNotFound(patientId))
     }

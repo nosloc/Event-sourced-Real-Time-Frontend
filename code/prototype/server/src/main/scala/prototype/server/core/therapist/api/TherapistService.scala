@@ -13,6 +13,7 @@ import prototype.server.core.therapist.persistence.{
 import prototype.server.eventfeed.ApiCursor
 import prototype.server.sync.{NewestLoad, ReadModel}
 import prototype.shared.events.PrototypeEvent
+import prototype.shared.livedata.LiveDefinition
 import prototype.shared.therapist.TherapistState
 
 import persistent4s.CommandRuntime
@@ -37,18 +38,20 @@ class TherapistServiceImpl(
   // stored data is corrupted, not that the caller did something wrong
   // Sorted by id: the list is shown to users and a projection has no stable order
   override def listTherapists(): IO[ListTherapistsOutput] =
-    load(readModel)(therapists.allTherapists).map(loaded =>
-      ListTherapistsOutput(
-        loaded.snapshot.sortBy(_.therapistId).map(TherapistState.toTherapist),
-        loaded.cursor,
-        loaded.catchUp
-      )
+    load(readModel, LiveDefinition.Therapists)(therapists.allTherapists).map(
+      loaded =>
+        ListTherapistsOutput(
+          loaded.snapshot.sortBy(_.therapistId).map(TherapistState.toTherapist),
+          loaded.cursor,
+          loaded.catchUp
+        )
     )
 
   override def getTherapist(therapistId: TherapistId): IO[GetTherapistOutput] =
     therapists.find(therapistId.value).flatMap {
-      case Some(state) => IO.pure(GetTherapistOutput(TherapistState.toTherapist(state)))
-      case None        => IO.raiseError(TherapistNotFound(therapistId))
+      case Some(state) =>
+        IO.pure(GetTherapistOutput(TherapistState.toTherapist(state)))
+      case None => IO.raiseError(TherapistNotFound(therapistId))
     }
 
   // The therapist id (a trigram) is chosen by the caller. The handler also

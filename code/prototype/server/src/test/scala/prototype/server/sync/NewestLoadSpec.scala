@@ -9,12 +9,16 @@ import cats.syntax.all.*
 
 import prototype.api.Cursor
 import prototype.server.core.PrototypeEventCodec
+import prototype.server.core.appointment.domain.AppointmentScopes
+import prototype.server.core.therapist.domain.TherapistScopes
 import prototype.server.support.InMemoryEventStore
+import prototype.shared.appointment.{AppointmentDeleted, PrestationDeleted}
 import prototype.shared.company.CompanyCreated
 import prototype.shared.events.PrototypeEvent
+import prototype.shared.livedata.LiveDefinition
 import prototype.shared.patient.PatientCreated
 
-import persistent4s.{EventTypeName, PendingEvent, ReadCursor}
+import persistent4s.{EventTypeName, PendingEvent, ReadCursor, Tag}
 
 import org.scalatest.flatspec.AsyncFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -35,32 +39,87 @@ class NewestLoadSpec extends AsyncFlatSpec with AsyncIOSpec with Matchers:
     )
 
   private def company(name: String): CompanyCreated =
-    CompanyCreated(UUID.randomUUID(), name, "Example Street", "1", "Exampleville", "VD")
+    CompanyCreated(
+      UUID.randomUUID(),
+      name,
+      "Example Street",
+      "1",
+      "Exampleville",
+      "VD"
+    )
 
   private val patient: PatientCreated =
-    PatientCreated(UUID.randomUUID(), "Ada", "Example", LocalDate.of(1990, 1, 1))
+    PatientCreated(
+      UUID.randomUUID(),
+      "Ada",
+      "Example",
+      LocalDate.of(1990, 1, 1)
+    )
+
+  private val appointments =
+    ReadModel(
+      "appointments",
+      eventTypes = Set(
+        EventTypeName.of[AppointmentDeleted],
+        EventTypeName.of[PrestationDeleted]
+      ),
+      handled = Set(EventTypeName.of[AppointmentDeleted])
+    )
+
+  // A deleted appointment, tagged with its therapist
+  private def deletedFor(therapist: String): (PrototypeEvent, Set[Tag]) =
+    val id = UUID.randomUUID()
+    (
+      AppointmentDeleted(id),
+      Set(
+        AppointmentScopes.Appointment(id).toTag,
+        TherapistScopes.Therapist(therapist).toTag
+      )
+    )
+
+  // A deleted prestation, tagged with its appointment only
+  private val prestationDeleted: (PrototypeEvent, Set[Tag]) =
+    val id = UUID.randomUUID()
+    (
+      PrestationDeleted(id, UUID.randomUUID()),
+      Set(AppointmentScopes.Appointment(id).toTag)
+    )
 
   // Appends the events one by one, so the n-th is at position n
   private def storeWith(
       events: PrototypeEvent*
   ): IO[InMemoryEventStore[PrototypeEvent]] =
-    InMemoryEventStore.make[PrototypeEvent].flatTap(store =>
-      events.toList.traverse_(event =>
-        store.appendUnchecked(
-          List(
-            PendingEvent(event, Set.empty, EventTypeName.fromInstance(event), isExternal = false)
+    storeWithTags(events.map(_ -> Set.empty[Tag])*)
+
+  private def storeWithTags(
+      events: (PrototypeEvent, Set[Tag])*
+  ): IO[InMemoryEventStore[PrototypeEvent]] =
+    InMemoryEventStore
+      .make[PrototypeEvent]
+      .flatTap(store =>
+        events.toList.traverse_((event, tags) =>
+          store.appendUnchecked(
+            List(
+              PendingEvent(
+                event,
+                tags,
+                EventTypeName.fromInstance(event),
+                isExternal = false
+              )
+            )
           )
         )
       )
-    )
 
   private def load(
       store: InMemoryEventStore[PrototypeEvent],
       checkpoint: Long,
       pageSize: Int = NewestLoad.PageSize,
-      maxEvents: Int = NewestLoad.MaxEvents
+      maxEvents: Int = NewestLoad.MaxEvents,
+      readModel: ReadModel = companies,
+      liveDef: LiveDefinition = LiveDefinition.Everything
   ): IO[Loaded[String]] =
-    NewestLoad(store, codec, pageSize, maxEvents)(companies)(
+    NewestLoad(store, codec, pageSize, maxEvents)(readModel, liveDef)(
       IO.pure(("snapshot", ReadCursor(0L, checkpoint)))
     )
 
@@ -85,7 +144,9 @@ class NewestLoadSpec extends AsyncFlatSpec with AsyncIOSpec with Matchers:
     yield
       loaded.cursor shouldBe Cursor(0L, 1L)
       positions(loaded) shouldBe List(2L, 4L)
-      loaded.catchUp.events.map(_.eventType).distinct shouldBe List("CompanyCreated")
+      loaded.catchUp.events.map(_.eventType).distinct shouldBe List(
+        "CompanyCreated"
+      )
       loaded.catchUp.head shouldBe Cursor(0L, 4L)
   }
 
@@ -117,9 +178,45 @@ class NewestLoadSpec extends AsyncFlatSpec with AsyncIOSpec with Matchers:
       atCap <- storeWith((1 to 3).map(i => company(s"C$i"))*)
       fromAtCap <- load(atCap, checkpoint = 0L, pageSize = 2, maxEvents = 3)
       overCap <- storeWith((1 to 4).map(i => company(s"C$i"))*)
-      fromOverCap <- load(overCap, checkpoint = 0L, pageSize = 2, maxEvents = 3).attempt
+      fromOverCap <- load(
+        overCap,
+        checkpoint = 0L,
+        pageSize = 2,
+        maxEvents = 3
+      ).attempt
     yield
       positions(fromAtCap) shouldBe List(1L, 2L, 3L)
       fromOverCap.left.toOption.get shouldBe a[TooFarBehind]
+  }
+
+  it should "send only the events the live definition needs" in {
+    for
+      store <- storeWithTags(
+        deletedFor("ABC"),
+        deletedFor("DEF"),
+        prestationDeleted,
+        deletedFor("ABC")
+      )
+      loaded <- load(
+        store,
+        checkpoint = 0L,
+        readModel = appointments,
+        liveDef = LiveDefinition.TherapistAppointments("ABC")
+      )
+    yield positions(loaded) shouldBe List(1L, 3L, 4L)
+  }
+
+  it should "keep the last event read as head, even when the live definition does not need it" in {
+    for
+      store <- storeWithTags(deletedFor("ABC"), deletedFor("DEF"))
+      loaded <- load(
+        store,
+        checkpoint = 0L,
+        readModel = appointments,
+        liveDef = LiveDefinition.TherapistAppointments("ABC")
+      )
+    yield
+      positions(loaded) shouldBe List(1L)
+      loaded.catchUp.head shouldBe Cursor(0L, 2L)
   }
 end NewestLoadSpec

@@ -12,14 +12,14 @@ enum LiveDefinition:
   /** Every patient */
   case Patients
 
-  /** Every appointment */
-  case Appointments
-
   /** Every event */
   case Everything
 
   /** The appointments of one therapist */
   case TherapistAppointments(therapistId: String)
+
+  /** The appointments of one company */
+  case CompanyAppointments(companyId: String)
 
   /** The events the billing dashboard reacts to */
   case BillingDashboard
@@ -36,10 +36,11 @@ enum LiveDefinition:
       case Companies                 => ("companies", None)
       case Therapists                => ("therapists", None)
       case Patients                  => ("patients", None)
-      case Appointments              => ("appointments", None)
       case Everything                => ("everything", None)
       case TherapistAppointments(id) =>
         (LiveDefinition.TherapistAppointmentsName, Some(id))
+      case CompanyAppointments(id) =>
+        (LiveDefinition.CompanyAppointmentsName, Some(id))
       case BillingDashboard   => ("billingDashboard", None)
       case ActivityDashboard  => ("activityDashboard", None)
       case DirectoryDashboard => ("directoryDashboard", None)
@@ -65,6 +66,7 @@ object LiveDefinition:
     case _                             => Left(s"$name needs a value")
 
   private val TherapistAppointmentsName = "therapistAppointments"
+  private val CompanyAppointmentsName = "companyAppointments"
 
   // Each definition's reader, by name
   private val readers: Map[String, Reader] =
@@ -72,7 +74,6 @@ object LiveDefinition:
       Companies,
       Therapists,
       Patients,
-      Appointments,
       Everything,
       BillingDashboard,
       ActivityDashboard,
@@ -85,6 +86,10 @@ object LiveDefinition:
       TherapistAppointmentsName -> OneParameterReader(
         TherapistAppointmentsName,
         TherapistAppointments.apply
+      ),
+      CompanyAppointmentsName -> OneParameterReader(
+        CompanyAppointmentsName,
+        CompanyAppointments.apply
       )
     )
     (withoutParameter ++ withParameter).toMap

@@ -32,6 +32,7 @@ import prototype.shared.appointment.{
   TherapistAddedToAppointment
 }
 import prototype.shared.events.{EventType, PrototypeEvent}
+import prototype.shared.livedata.LiveDefinition
 
 import persistent4s.{
   CommandRuntime,
@@ -185,7 +186,9 @@ class AppointmentServiceImpl(
       therapistId: TherapistId
   ): IO[ListTherapistAppointmentsOutput] =
     therapists.getTherapist(therapistId) *>
-      load(readModel)(appointments.forTherapist(therapistId.value))
+      load(readModel, LiveDefinition.TherapistAppointments(therapistId.value))(
+        appointments.forTherapist(therapistId.value)
+      )
         .flatMap(loaded =>
           loaded.snapshot
             .traverse(fromState)
@@ -207,7 +210,12 @@ class AppointmentServiceImpl(
       companyTherapists = therapistList.therapists
         .filter(_.companyId == companyId)
         .map(_.therapistId.value)
-      loaded <- load(readModel)(appointments.forTherapists(companyTherapists))
+      loaded <- load(
+        readModel,
+        LiveDefinition.CompanyAppointments(companyId.value.toString)
+      )(
+        appointments.forTherapists(companyTherapists)
+      )
     yield ListCompanyAppointmentsOutput(
       loaded.snapshot.map(AppointmentState.toAppointment),
       loaded.cursor,
@@ -290,7 +298,11 @@ class AppointmentServiceImpl(
   ): IO[DeleteAppointmentOutput] =
     val id = appointmentId.value
     for
-      (_, written) <- runAndRead(deleteAppointmentSync, DeleteAppointment(id), id)
+      (_, written) <- runAndRead(
+        deleteAppointmentSync,
+        DeleteAppointment(id),
+        id
+      )
       _ <- logger.info(s"Deleted appointment $id")
       cursor <- ApiCursor.required(written)
     yield DeleteAppointmentOutput(cursor)

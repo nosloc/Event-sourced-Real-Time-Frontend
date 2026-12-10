@@ -14,6 +14,7 @@ import prototype.server.eventfeed.ApiCursor
 import prototype.server.sync.{NewestLoad, ReadModel}
 import prototype.shared.company.CompanyState
 import prototype.shared.events.PrototypeEvent
+import prototype.shared.livedata.LiveDefinition
 
 import persistent4s.CommandRuntime
 
@@ -51,12 +52,13 @@ class CompanyServiceImpl(
     yield CreateCompanyOutput(CompanyId(id), cursor)
 
   override def listCompanies(): IO[ListCompaniesOutput] =
-    load(readModel)(companies.allCompanies).map(loaded =>
-      ListCompaniesOutput(
-        loaded.snapshot.map(CompanyState.toCompany),
-        loaded.cursor,
-        loaded.catchUp
-      )
+    load(readModel, LiveDefinition.Companies)(companies.allCompanies).map(
+      loaded =>
+        ListCompaniesOutput(
+          loaded.snapshot.map(CompanyState.toCompany),
+          loaded.cursor,
+          loaded.catchUp
+        )
     )
   override def getCompany(companyId: CompanyId): IO[GetCompanyOutput] =
     companies.find(companyId.value).flatMap {
