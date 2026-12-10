@@ -20,7 +20,6 @@ import com.raquo.laminar.api.L.*
 import smithy4s.time.LocalDate
 
 object BillingDashboard:
-
   /** Return the billing dashboard component
     *
     * @param sources

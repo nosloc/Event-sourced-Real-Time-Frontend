@@ -54,8 +54,9 @@ object LiveDefinition:
 
   // A definition without a value
   private def EmptyReader(name: String, liveDef: LiveDefinition): Reader =
-    case None    => Right(liveDef)
-    case Some(_) => Left(s"$name takes no value")
+    case None                 => Right(liveDef)
+    case Some(s) if s.isEmpty => Right(liveDef)
+    case Some(_)              => Left(s"$name takes no value")
 
   // A definition with one non-empty value
   private def OneParameterReader(

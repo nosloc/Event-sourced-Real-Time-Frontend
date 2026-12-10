@@ -33,8 +33,11 @@ object AdminView:
 
   def apply(): HtmlElement =
 
-    // The feed of events from the server
-    val feed: LiveFeed = new LiveFeed
+    // The feed of events from the server, for the live data the view runs
+    val pairs: List[(String, Option[String])] =
+      List(LiveCompanies.liveDef, LiveTherapists.liveDef, LivePatients.liveDef)
+        .map(_.toPair)
+    val feed: LiveFeed = new LiveFeed(Val(pairs))
 
     val sectionVar: Var[Section] = Var(Section.Companies)
     val showCreateCompanyVar: Var[Boolean] = Var(false)

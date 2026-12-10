@@ -3,8 +3,15 @@ package prototype.client.views.dashboard
 import java.util.UUID
 
 import prototype.api.*
+import prototype.client.appointments.LiveAppointmentsForCompany
 import prototype.client.companies.LiveCompanies
-import prototype.client.dashboards.{ComputationLevel, DashboardSources}
+import prototype.client.dashboards.{
+  ComputationLevel,
+  DashboardSources,
+  LiveActivityDashboard,
+  LiveBillingDashboard,
+  LiveDirectoryDashboard
+}
 import prototype.client.live.{LiveData, LiveFeed}
 import prototype.client.therapists.LiveTherapists
 import prototype.client.views.components.PopoverPicker
@@ -20,15 +27,35 @@ object DashboardView:
     case DIRECTORY
 
   def apply(): HtmlElement =
-    val feed: LiveFeed = new LiveFeed
 
     val selectedCompanyVar: Var[Option[UUID]] = Var(None)
-    val companies: LiveData[List[Company]] = LiveCompanies(feed)
     val selectedDashboardVar: Var[Option[DashboardType]] = Var(None)
-
     val computationLevelVar: Var[ComputationLevel] = Var(
       ComputationLevel.Browser
     )
+
+    // The live data the view runs: the companies and the therapists always,
+    // the dashboard shown, and the company's appointments while the browser
+    // computes the dashboards
+    val pairsS: Signal[List[(String, Option[String])]] =
+      selectedDashboardVar.signal
+        .combineWith(selectedCompanyVar.signal, computationLevelVar.signal)
+        .map((dashboardType, companyId, level) =>
+          val dashboardDef = dashboardType.map {
+            case DashboardType.BILLING   => LiveBillingDashboard.liveDef
+            case DashboardType.ACTIVITY  => LiveActivityDashboard.liveDef
+            case DashboardType.DIRECTORY => LiveDirectoryDashboard.liveDef
+          }
+          val appointmentsDef = companyId
+            .filter(_ => level == ComputationLevel.Browser)
+            .map(id => LiveAppointmentsForCompany.liveDef(id.toString))
+          (List(LiveCompanies.liveDef, LiveTherapists.liveDef)
+            ++ dashboardDef ++ appointmentsDef).map(_.toPair)
+        )
+
+    val feed: LiveFeed = new LiveFeed(pairsS)
+
+    val companies: LiveData[List[Company]] = LiveCompanies(feed)
 
     val stepByStepVar: Var[Boolean] = feed.tracer.enabled
     // The stepper of the dashboard shown, on its level, for the panel

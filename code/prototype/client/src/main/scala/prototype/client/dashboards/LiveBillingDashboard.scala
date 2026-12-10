@@ -8,6 +8,7 @@ import prototype.client.Api
 import prototype.client.live.{LiveData, LiveFeed, RefreshedLiveData, TraceStep}
 import prototype.shared.Cursors
 import prototype.shared.dashboards.{BillingDashboard, BillingDashboardEvents}
+import prototype.shared.livedata.LiveDefinition
 
 import com.raquo.laminar.api.L.*
 
@@ -18,6 +19,9 @@ object LiveBillingDashboard:
 
   /** Its name in the trace, read by the step-by-step mode too. */
   val name: String = "billing dashboard"
+
+  // The live data it asks the stream for
+  val liveDef: LiveDefinition = LiveDefinition.BillingDashboard
 
   // The name of the browser's figures compared with the server's
   private val CheckName: String = s"$name, browser vs server"

@@ -5,6 +5,7 @@ import prototype.client.{Api, ErrorMessages}
 import prototype.client.Api.ApiCall
 import prototype.client.live.LiveFeed
 import prototype.client.live.LiveFeed.FeedMessage
+import prototype.shared.livedata.LiveDefinition
 
 import com.raquo.laminar.api.L.*
 
@@ -19,7 +20,8 @@ object EventSourcingView:
 
   def apply(): HtmlElement =
 
-    val feed: LiveFeed = new LiveFeed
+    val pairs = List(LiveDefinition.Everything.toPair)
+    val feed: LiveFeed = new LiveFeed(Val(pairs))
 
     val showPageVar: Var[EventSourcingPage] = Var(LivePage)
     val liveEventsVar: Var[List[EventMessage]] = Var(List.empty)

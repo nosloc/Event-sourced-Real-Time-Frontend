@@ -17,8 +17,6 @@ object TimetableView:
       username: String
   ): HtmlElement =
 
-    val feed: LiveFeed = new LiveFeed
-
     val today = new Date()
     val weekOffsetVar = Var(0)
     val focusDayS: Signal[Date] = weekOffsetVar.signal.map(offset =>
@@ -37,6 +35,12 @@ object TimetableView:
     }
 
     val selectedTherapistVar: Var[String] = Var(username)
+
+    val pairS = selectedTherapistVar.signal.map { therapist =>
+      LiveAppointmentsForTherapist.liveDef(therapist).toPair
+    }
+
+    val feed: LiveFeed = new LiveFeed(pairS.map(pair => List(pair)))
 
     val allAppointments =
       LiveAppointmentsForTherapist(feed, selectedTherapistVar.signal)

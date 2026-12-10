@@ -22,8 +22,11 @@ import smithy4s.json.Json
   * any time: `isOpenS` tells whether the stream is open now, and `openings`
   * fires once at start if it already is, then on each `Opened`, so a live data
   * built after the stream opened still loads.
+  *
+  * The stream asks for the live data in `pairs` (query parameters, see
+  * `LiveDefinition.toPair`), and reopens when they change.
   */
-final class LiveFeed:
+final class LiveFeed(pairs: Signal[List[(String, Option[String])]]):
   import LiveFeed.*
 
   // The real time event bus
@@ -105,8 +108,26 @@ final class LiveFeed:
   def bind(): Mod[HtmlElement] =
     Seq(
       onMountUnmountCallback(
-        mount = _ => {
-          source.set(Some(open()))
+        mount = ctx => {
+          given Owner = ctx.owner
+          // The stream's URL for the current pairs, for as long as it is
+          // mounted: each opening reads it
+          val urls = pairs.map(urlOf).distinct.observe
+          source.set(Some(open(urls.now())))
+          // A change reopens an open stream. While the watchdog waits, its
+          // next opening reads the new URL
+          urls.changes.foreach(url =>
+            if source.now().isDefined then reopen(url)
+          )
+          val outcomes = watchOutcomes()
+          outcomes.foreach(carryOut(_, urls))
+          // Wait before a reopening, ends with this mount
+          outcomes
+            .collect { case StreamWatch.Outcome.WaitFor(delay, _) =>
+              delay
+            }
+            .flatMapSwitch(delay => EventStream.delay(delay.toMillis.toInt))
+            .foreach(_ => watchInputs.emit(StreamWatch.Input.WaitOver))
         },
         unmount = _ => {
           isOpenVar.set(false)
@@ -114,18 +135,6 @@ final class LiveFeed:
           source.now().foreach(_.close())
           source.set(None)
         }
-      ),
-      onMountCallback(ctx =>
-        given Owner = ctx.owner
-        val outcomes = watchOutcomes()
-        outcomes.foreach(carryOut)
-        // Wait before a reopening, ends with this mount
-        outcomes
-          .collect { case StreamWatch.Outcome.WaitFor(delay, _) =>
-            delay
-          }
-          .flatMapSwitch(delay => EventStream.delay(delay.toMillis.toInt))
-          .foreach(_ => watchInputs.emit(StreamWatch.Input.WaitOver))
       ),
       // A wait reads `deliveredS` at any time, and a stopped signal keeps an
       // old value: it runs for as long as the feed is mounted
@@ -136,8 +145,8 @@ final class LiveFeed:
   // The wall clock: a laptop sleep counts as silence
   private def nowMillis(): Double = js.Date.now()
 
-  private def open(): dom.EventSource =
-    val opened = new dom.EventSource(sseURL)
+  private def open(url: String): dom.EventSource =
+    val opened = new dom.EventSource(url)
     opened.onmessage = event =>
       watchInputs.emit(StreamWatch.Input.Arrived)
       Json.read[EventMessage](Blob(event.data.toString)) match
@@ -180,6 +189,13 @@ final class LiveFeed:
     }
     opened
 
+  // Closes the stream and opens it again: the live data reload on `Opened`
+  private def reopen(url: String): Unit =
+    source.now().foreach(_.close())
+    isOpenVar.set(false)
+    messages.emit(FeedMessage.Closed)
+    source.set(Some(open(url)))
+
   // Fires once at start if the stream is already open, then on each `Opened`
   def openings: EventStream[Unit] =
     EventStream
@@ -202,7 +218,10 @@ final class LiveFeed:
       .collect { case (_, Some(outcome)) => outcome }
 
   // Carries out what the watchdog decided
-  private def carryOut(outcome: StreamWatch.Outcome): Unit =
+  private def carryOut(
+      outcome: StreamWatch.Outcome,
+      urls: StrictSignal[String]
+  ): Unit =
     import StreamWatch.Outcome.*
     outcome match
       case WaitFor(_, closeStream) =>
@@ -212,7 +231,7 @@ final class LiveFeed:
           isOpenVar.set(false)
           messages.emit(FeedMessage.Closed)
       case OpenNow =>
-        source.set(Some(open()))
+        source.set(Some(open(urls.now())))
 
 end LiveFeed
 
@@ -228,6 +247,15 @@ object LiveFeed:
     case Closed
 
   val sseURL = "/api/events/stream"
+
+  /** The stream's URL for these query parameters, a missing value written empty
+    */
+  def urlOf(pairs: List[(String, Option[String])]): String =
+    if pairs.isEmpty then sseURL
+    else
+      val query = new dom.URLSearchParams()
+      pairs.foreach((name, value) => query.append(name, value.getOrElse("")))
+      s"$sseURL?$query"
 
   /** Whether the browser keeps up with the store, as `streamStatusS` shows it.
     */

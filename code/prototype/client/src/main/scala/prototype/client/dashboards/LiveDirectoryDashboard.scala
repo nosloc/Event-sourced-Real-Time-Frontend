@@ -11,6 +11,7 @@ import prototype.shared.dashboards.{
   DirectoryDashboard,
   DirectoryDashboardEvents
 }
+import prototype.shared.livedata.LiveDefinition
 
 import com.raquo.laminar.api.L.*
 
@@ -21,6 +22,9 @@ object LiveDirectoryDashboard:
 
   /** Its name in the trace, read by the step-by-step mode too. */
   val name: String = "directory dashboard"
+
+  // The live data it asks the stream for
+  val liveDef: LiveDefinition = LiveDefinition.DirectoryDashboard
 
   // The name of the browser's figures compared with the server's
   private val CheckName: String = s"$name, browser vs server"

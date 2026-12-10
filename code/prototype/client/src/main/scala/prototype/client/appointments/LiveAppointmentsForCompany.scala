@@ -4,6 +4,7 @@ import prototype.api.*
 import prototype.client.Api
 import prototype.client.live.{LiveData, LiveFeed, ReplayedLiveData, Same}
 import prototype.shared.appointment.*
+import prototype.shared.livedata.LiveDefinition
 
 import com.raquo.laminar.api.L.*
 
@@ -14,6 +15,10 @@ import com.raquo.laminar.api.L.*
 object LiveAppointmentsForCompany:
   // Its name in the trace
   val name: String = "company appointments"
+
+  // The live data it asks the stream for, for one company
+  val liveDef: String => LiveDefinition =
+    LiveDefinition.CompanyAppointments.apply
 
   def apply(
       feed: LiveFeed,
