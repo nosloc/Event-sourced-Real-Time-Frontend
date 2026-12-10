@@ -40,6 +40,9 @@ object AppointmentEvent:
       EventType.decoder[PatientAddedToAppointment]
     )
 
+  /** The type names of the appointment events */
+  val types: Set[String] = decoders.keySet
+
   /** The appointment event in an event message, read by its type name (P4S
     * stores an event under its class name). None: not an appointment event.
     * Some(Left): an appointment event whose payload does not decode.

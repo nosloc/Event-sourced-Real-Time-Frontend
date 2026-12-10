@@ -26,6 +26,9 @@ object PatientEvent:
       EventType.decoder[PatientCreated]
     )
 
+  /** The type names of the patient events */
+  val types: Set[String] = decoders.keySet
+
   /** The patient event in an event message, read by its type name (P4S stores
     * an event under its class name).
     *

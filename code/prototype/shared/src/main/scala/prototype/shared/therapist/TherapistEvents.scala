@@ -33,6 +33,9 @@ object TherapistEvent:
       EventType.decoder[TherapistCreated]
     )
 
+  /** The type names of the therapist events */
+  val types: Set[String] = decoders.keySet
+
   /** The therapist event in an event message, read by its type name (P4S stores
     * an event under its class name).
     *
